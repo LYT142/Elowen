@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Elowen · 缓慢生长的黑白小机</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="stage">
+    <div class="stage-caption">
+      <span class="caption-dot"></span>
+      <span>ELOWEN // MONOCHROME MINI DEVICE · v1.0</span>
+    </div>
+
+    <!-- 手机外壳 -->
+    <div class="phone-frame" id="phone-frame">
+      <!-- 物理按键装饰 -->
+      <div class="hw-btn hw-mute"></div>
+      <div class="hw-btn hw-vol-up"></div>
+      <div class="hw-btn hw-vol-down"></div>
+      <div class="hw-btn hw-power"></div>
+
+      <div class="phone-screen" id="phone-screen">
+        <!-- 刘海与状态栏 -->
+        <div class="status-bar">
+          <div class="status-left">
+            <span id="status-time">23:14</span>
+          </div>
+          <div class="phone-notch" aria-hidden="true">
+            <span class="notch-speaker"></span>
+            <span class="notch-camera"></span>
+          </div>
+          <div class="status-right">
+            <span class="signal-bars" aria-label="信号">
+              <i></i><i></i><i></i><i></i>
+            </span>
+            <span class="net-tag">5G</span>
+            <span class="battery-wrap" aria-label="电量">
+              <span class="battery-body"><span class="battery-level" id="status-battery-bar"></span></span>
+              <span class="battery-cap"></span>
+              <span class="battery-text" id="status-battery-text">84%</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- 主视口：所有页面 DOM 均在此内通过 display:none/block 切换 -->
+        <main class="app-viewport" id="app-viewport">
+
+          <!-- ==================== 桌面主屏幕 ==================== -->
+          <section class="app-page is-active" id="page-home" data-title="Elowen">
+            <div class="desktop-widget">
+              <div class="widget-top">
+                <span class="widget-badge">ELOWEN · 01</span>
+                <span class="widget-date" id="desktop-date">10月24日 · 周四</span>
+              </div>
+              <div class="widget-clock" id="desktop-clock">23:14</div>
+              <p class="widget-quote">“安静地把白昼折叠起来，放进只亮着微光的口袋里。”</p>
+            </div>
+
+            <div class="app-grid" id="desktop-grid">
+              <button class="app-tile" data-app="chat" type="button">
+                <span class="app-icon icon-chat"><i class="bubble"></i><i class="dots"></i></span>
+                <span class="app-label">社交聊天</span>
+              </button>
+              <button class="app-tile" data-app="moments" type="button">
+                <span class="app-icon icon-moments"><i class="ring"></i><i class="core"></i></span>
+                <span class="app-label">朋友圈</span>
+              </button>
+              <button class="app-tile" data-app="shop" type="button">
+                <span class="app-icon icon-shop"><i class="bag"></i><i class="handle"></i></span>
+                <span class="app-label">购物订单</span>
+              </button>
+              <button class="app-tile" data-app="bank" type="button">
+                <span class="app-icon icon-bank"><i class="card"></i><i class="chip"></i></span>
+                <span class="app-label">钱包银行</span>
+              </button>
+
+              <button class="app-tile" data-app="notes" type="button">
+                <span class="app-icon icon-notes"><i class="pad"></i><i class="lines"></i></span>
+                <span class="app-label">备忘录</span>
+              </button>
+              <button class="app-tile" data-app="gallery" type="button">
+                <span class="app-icon icon-gallery"><i class="frame"></i><i class="peak"></i></span>
+                <span class="app-label">相册</span>
+              </button>
+              <button class="app-tile" data-app="calendar" type="button">
+                <span class="app-icon icon-calendar"><i class="cal-top"></i><i class="cal-num">24</i></span>
+                <span class="app-label">日历</span>
+              </button>
+              <button class="app-tile" data-app="phone" type="button">
+                <span class="app-icon icon-phone"><i class="handset"></i></span>
+                <span class="app-label">电话</span>
+              </button>
+
+              <button class="app-tile" data-app="sms" type="button">
+                <span class="app-icon icon-sms"><i class="env"></i><i class="flap"></i></span>
+                <span class="app-label">短信</span>
+              </button>
+              <button class="app-tile" data-app="music" type="button">
+                <span class="app-icon icon-music"><i class="vinyl"></i><i class="spindle"></i></span>
+                <span class="app-label">音乐</span>
+              </button>
+              <button class="app-tile" data-app="map" type="button">
+                <span class="app-icon icon-map"><i class="pin"></i><i class="cross"></i></span>
+                <span class="app-label">地图</span>
+              </button>
+              <button class="app-tile" data-app="weather" type="button">
+                <span class="app-icon icon-weather"><i class="moon"></i><i class="cloud"></i></span>
+                <span class="app-label">天气</span>
+              </button>
+
+              <button class="app-tile" data-app="clock" type="button">
+                <span class="app-icon icon-clock"><i class="dial"></i><i class="hands"></i></span>
+                <span class="app-label">时钟</span>
+              </button>
+              <button class="app-tile" data-app="files" type="button">
+                <span class="app-icon icon-files"><i class="folder"></i><i class="tab"></i></span>
+                <span class="app-label">文件</span>
+              </button>
+              <button class="app-tile" data-app="camera" type="button">
+                <span class="app-icon icon-camera"><i class="body"></i><i class="lens"></i></span>
+                <span class="app-label">相机</span>
+              </button>
+              <button class="app-tile" data-app="settings" type="button">
+                <span class="app-icon icon-settings"><i class="gear"></i><i class="axle"></i></span>
+                <span class="app-label">设置</span>
+              </button>
+
+              <button class="app-tile" data-app="health" type="button">
+                <span class="app-icon icon-health"><i class="pulse"></i></span>
+                <span class="app-label">健康</span>
+              </button>
+              <button class="app-tile" data-app="study" type="button">
+                <span class="app-icon icon-study"><i class="book"></i><i class="spine"></i></span>
+                <span class="app-label">学习</span>
+              </button>
+              <button class="app-tile" data-app="homeapp" type="button">
+                <span class="app-icon icon-homeapp"><i class="roof"></i><i class="wall"></i></span>
+                <span class="app-label">家园日程</span>
+              </button>
+              <button class="app-tile" data-app="games" type="button">
+                <span class="app-icon icon-games"><i class="board"></i><i class="stone"></i></span>
+                <span class="app-label">小游戏</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- ==================== 1. 社交聊天 ==================== -->
+          <section class="app-page" id="page-chat" style="display:none;">
+            <header class="app-header">
+              <h2>社交聊天</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="group-chat" type="button">建群 / 群聊</button>
+              </div>
+            </header>
+            <div class="app-scroll">
+              <div class="search-bar-mock">搜索联系人或私密记录…</div>
+              <div class="list-group" id="chat-list"></div>
+              <div class="ext-strip">
+                <button class="ext-chip" data-placeholder="voice-room" type="button">语音通话房</button>
+                <button class="ext-chip" data-placeholder="alt-account" type="button">通讯小号</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="app-page" id="page-chat-detail" style="display:none;">
+            <header class="app-header">
+              <div class="header-title-stack">
+                <h2 id="chat-detail-name">联系人</h2>
+                <span class="sub-status" id="chat-detail-status">在线 · 静默模式</span>
+              </div>
+              <button class="pill-btn" data-placeholder="chat-profile" type="button">资料</button>
+            </header>
+            <div class="chat-stream" id="chat-messages"></div>
+            <div class="chat-composer">
+              <div class="chat-tools">
+                <button class="tool-tag" data-placeholder="chat-file" type="button">文件</button>
+                <button class="tool-tag" data-placeholder="chat-voice" type="button">语音</button>
+                <button class="tool-tag" data-placeholder="chat-gallery" type="button">图库</button>
+                <button class="tool-tag" data-placeholder="chat-gift" type="button">礼物</button>
+                <button class="tool-tag" data-placeholder="chat-transfer" type="button">转账</button>
+              </div>
+              <div class="chat-input-row">
+                <input type="text" id="chat-input" placeholder="输入悄悄话…" />
+                <button id="chat-send-btn" class="send-btn" type="button">发送</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== 2. 朋友圈 / 社区 ==================== -->
+          <section class="app-page" id="page-moments" style="display:none;">
+            <header class="app-header">
+              <h2>朋友圈</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="forum" type="button">隐秘论坛</button>
+              </div>
+            </header>
+            <div class="app-scroll">
+              <div class="moments-cover">
+                <div class="cover-avatar">E</div>
+                <div class="cover-meta">
+                  <strong>Elowen</strong>
+                  <span>只对夜色可见的慢生长记录</span>
+                </div>
+              </div>
+              <div class="moments-feed" id="moments-list"></div>
+              <div class="ext-strip">
+                <button class="ext-chip" data-placeholder="virtual-circle" type="button">虚拟朋友圈扩展</button>
+                <button class="ext-chip" data-placeholder="alt-account" type="button">切换小号视角</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="app-page" id="page-moments-detail" style="display:none;">
+            <header class="app-header">
+              <h2>动态详情</h2>
+            </header>
+            <div class="app-scroll" id="moments-detail-body"></div>
+          </section>
+
+          <!-- ==================== 3. 购物订单 ==================== -->
+          <section class="app-page" id="page-shop" style="display:none;">
+            <header class="app-header">
+              <h2>购物订单</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="takeout" type="button">深夜外卖</button>
+              </div>
+            </header>
+            <div class="app-scroll">
+              <div class="list-group" id="shop-list"></div>
+              <div class="ext-strip">
+                <button class="ext-chip" data-placeholder="wardrobe" type="button">黑白服饰间</button>
+                <button class="ext-chip" data-placeholder="takeout" type="button">夜宵外送</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="app-page" id="page-shop-detail" style="display:none;">
+            <header class="app-header">
+              <h2>订单详情</h2>
+            </header>
+            <div class="app-scroll" id="shop-detail-body"></div>
+          </section>
+
+          <!-- ==================== 4. 钱包银行 ==================== -->
+          <section class="app-page" id="page-bank" style="display:none;">
+            <header class="app-header">
+              <h2>钱包银行</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="virtual-transfer" type="button">虚拟转账</button>
+              </div>
+            </header>
+            <div class="app-scroll">
+              <div class="bank-card-hero">
+                <span class="bank-label">可用余额 (CNY)</span>
+                <div class="bank-balance" id="bank-balance">¥ 14,820.50</div>
+                <div class="bank-sub">ELOWEN BLACK CARD · 尾号 0419</div>
+              </div>
+              <div class="section-title">近期收支与转账记录</div>
+              <div class="list-group" id="bank-list"></div>
+            </div>
+          </section>
+
+          <section class="app-page" id="page-bank-detail" style="display:none;">
+            <header class="app-header">
+              <h2>账单详情</h2>
+            </header>
+            <div class="app-scroll" id="bank-detail-body"></div>
+          </section>
+
+          <!-- ==================== 5. 备忘录 ==================== -->
+          <section class="app-page" id="page-notes" style="display:none;">
+            <header class="app-header">
+              <h2>备忘录</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="secret-diary" type="button">心事簿</button>
+              </div>
+            </header>
+            <div class="app-scroll">
+              <div class="list-group" id="notes-list"></div>
+            </div>
+          </section>
+
+          <section class="app-page" id="page-notes-detail" style="display:none;">
+            <header class="app-header">
+              <h2 id="notes-detail-title">随记正文</h2>
+            </header>
+            <div class="app-scroll" id="notes-detail-body"></div>
+          </section>
+
+          <!-- ==================== 6. 相册 ==================== -->
+          <section class="app-page" id="page-gallery" style="display:none;">
+            <header class="app-header">
+              <h2>相册</h2>
+              <span class="header-meta">暗房 · 加密影像</span>
+            </header>
+            <div class="app-scroll">
+              <div class="gallery-grid" id="gallery-grid"></div>
+              <div class="ext-strip">
+                <button class="ext-chip" data-placeholder="private-vault" type="button">加密暗格</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="app-page" id="page-gallery-detail" style="display:none;">
+            <header class="app-header">
+              <h2>影像档案</h2>
+            </header>
+            <div class="app-scroll" id="gallery-detail-body"></div>
+          </section>
+
+          <!-- ==================== 7. 日历 ==================== -->
+          <section class="app-page" id="page-calendar" style="display:none;">
+            <header class="app-header">
+              <h2>日历</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="heart-calendar" type="button">心动日历</button>
+              </div>
+            </header>
+            <div class="app-scroll">
+              <div class="calendar-month-bar">2026年 10月 · 秋夜渐长</div>
+              <div class="calendar-cards" id="calendar-list"></div>
+            </div>
+          </section>
+
+          <section class="app-page" id="page-calendar-detail" style="display:none;">
+            <header class="app-header">
+              <h2>当日事项</h2>
+            </header>
+            <div class="app-scroll" id="calendar-detail-body"></div>
+          </section>
+
+          <!-- ==================== 8. 电话 ==================== -->
+          <section class="app-page" id="page-phone" style="display:none;">
+            <header class="app-header">
+              <h2>电话</h2>
+              <span class="header-meta">静音接听</span>
+            </header>
+            <div class="app-scroll">
+              <div class="dial-display" id="phone-dial-display">输入号码或选择通话记录</div>
+              <div class="dial-pad" id="phone-dial-pad">
+                <button type="button" data-digit="1">1</button>
+                <button type="button" data-digit="2">2</button>
+                <button type="button" data-digit="3">3</button>
+                <button type="button" data-digit="4">4</button>
+                <button type="button" data-digit="5">5</button>
+                <button type="button" data-digit="6">6</button>
+                <button type="button" data-digit="7">7</button>
+                <button type="button" data-digit="8">8</button>
+                <button type="button" data-digit="9">9</button>
+                <button type="button" data-digit="*">*</button>
+                <button type="button" data-digit="0">0</button>
+                <button type="button" data-digit="#">#</button>
+              </div>
+              <div class="dial-actions">
+                <button class="pill-btn" id="phone-clear-btn" type="button">清除</button>
+                <button class="pill-btn primary-mono" id="phone-call-btn" type="button">模拟拨号</button>
+              </div>
+              <div class="section-title">最近通话</div>
+              <div class="list-group" id="phone-recents"></div>
+            </div>
+          </section>
+
+          <!-- ==================== 9. 短信 ==================== -->
+          <section class="app-page" id="page-sms" style="display:none;">
+            <header class="app-header">
+              <h2>短信</h2>
+              <span class="header-meta">收件箱</span>
+            </header>
+            <div class="app-scroll">
+              <div class="list-group" id="sms-list"></div>
+            </div>
+          </section>
+
+          <!-- ==================== 10. 音乐 ==================== -->
+          <section class="app-page" id="page-music" style="display:none;">
+            <header class="app-header">
+              <h2>音乐</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="listen-together" type="button">一起听歌</button>
+              </div>
+            </header>
+            <div class="app-scroll">
+              <div class="vinyl-player">
+                <div class="vinyl-disc" id="vinyl-disc">
+                  <div class="vinyl-label"></div>
+                </div>
+                <div class="track-info">
+                  <strong id="music-now-title">Midnight Static</strong>
+                  <span id="music-now-artist">Elowen · 白噪音唱片</span>
+                </div>
+                <button class="pill-btn primary-mono" id="music-toggle-btn" type="button">播放 / 暂停</button>
+              </div>
+              <div class="section-title">夜间播放列表</div>
+              <div class="list-group" id="music-list"></div>
+            </div>
+          </section>
+
+          <!-- ==================== 11. 地图 ==================== -->
+          <section class="app-page" id="page-map" style="display:none;">
+            <header class="app-header">
+              <h2>地图</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="date-route" type="button">约会路线</button>
+              </div>
+            </header>
+            <div class="app-scroll">
+              <div class="mono-map-canvas">
+                <div class="map-grid-lines"></div>
+                <div class="map-road road-h"></div>
+                <div class="map-road road-v"></div>
+                <div class="map-marker active" style="top:42%;left:52%;"><span>旧书店</span></div>
+                <div class="map-marker" style="top:24%;left:26%;"><span>天台</span></div>
+                <div class="map-marker" style="top:68%;left:70%;"><span>24h便利店</span></div>
+              </div>
+              <div class="list-group" id="map-places"></div>
+            </div>
+          </section>
+
+          <!-- ==================== 12. 天气 ==================== -->
+          <section class="app-page" id="page-weather" style="display:none;">
+            <header class="app-header">
+              <h2>天气</h2>
+              <span class="header-meta">雾夜 · 城北</span>
+            </header>
+            <div class="app-scroll">
+              <div class="weather-hero">
+                <div class="weather-temp">14°</div>
+                <div class="weather-desc">微雾 · 湿度 78% · 西北风 2级</div>
+                <div class="weather-note">适合拉高衣领、在窗内听水声的夜晚。</div>
+              </div>
+              <div class="list-group" id="weather-forecast"></div>
+            </div>
+          </section>
+
+          <!-- ==================== 13. 时钟 ==================== -->
+          <section class="app-page" id="page-clock" style="display:none;">
+            <header class="app-header">
+              <h2>时钟</h2>
+              <span class="header-meta">本地时间</span>
+            </header>
+            <div class="app-scroll">
+              <div class="clock-face-card">
+                <div class="analog-clock">
+                  <span class="hand hour"></span>
+                  <span class="hand minute"></span>
+                  <span class="clock-center"></span>
+                </div>
+                <div class="digital-readout" id="clock-big-time">23:14:00</div>
+              </div>
+              <div class="section-title">静音闹钟</div>
+              <div class="list-group" id="clock-alarms"></div>
+            </div>
+          </section>
+
+          <!-- ==================== 14. 文件 ==================== -->
+          <section class="app-page" id="page-files" style="display:none;">
+            <header class="app-header">
+              <h2>文件</h2>
+              <span class="header-meta">本地储存</span>
+            </header>
+            <div class="app-scroll">
+              <div class="list-group" id="files-list"></div>
+            </div>
+          </section>
+
+          <!-- ==================== 15. 相机 ==================== -->
+          <section class="app-page" id="page-camera" style="display:none;">
+            <header class="app-header">
+              <h2>相机</h2>
+              <span class="header-meta">MONO · 35mm</span>
+            </header>
+            <div class="camera-body">
+              <div class="viewfinder" id="camera-viewfinder">
+                <div class="vf-grid"></div>
+                <div class="vf-crosshair"></div>
+                <div class="vf-caption" id="camera-filter-label">滤镜：高对比黑白胶片</div>
+              </div>
+              <div class="camera-controls">
+                <button class="pill-btn" id="camera-filter-btn" type="button">切换滤镜</button>
+                <button class="shutter-btn" id="camera-shutter-btn" type="button" aria-label="快门"></button>
+                <button class="pill-btn" data-app-jump="gallery" type="button">进相册</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== 16. 设置 ==================== -->
+          <section class="app-page" id="page-settings" style="display:none;">
+            <header class="app-header">
+              <h2>设置</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="mcp-ext" type="button">MCP 扩展</button>
+              </div>
+            </header>
+            <div class="app-scroll" id="settings-body"></div>
+          </section>
+
+          <!-- ==================== 17. 健康 ==================== -->
+          <section class="app-page" id="page-health" style="display:none;">
+            <header class="app-header">
+              <h2>健康</h2>
+              <span class="header-meta">身体节律</span>
+            </header>
+            <div class="app-scroll" id="health-body"></div>
+          </section>
+
+          <!-- ==================== 18. 学习 ==================== -->
+          <section class="app-page" id="page-study" style="display:none;">
+            <header class="app-header">
+              <h2>学习</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="co-read" type="button">共读计划</button>
+              </div>
+            </header>
+            <div class="app-scroll" id="study-body"></div>
+          </section>
+
+          <!-- ==================== 19. 家园 / 日程 ==================== -->
+          <section class="app-page" id="page-homeapp" style="display:none;">
+            <header class="app-header">
+              <h2>家园日程</h2>
+              <div class="header-actions">
+                <button class="pill-btn" data-placeholder="smart-home" type="button">智能家居</button>
+              </div>
+            </header>
+            <div class="app-scroll">
+              <div class="home-status-card">
+                <strong>安静的小屋 · 室温 21°C</strong>
+                <span>窗帘已拉合 · 桌角暖灯处于低亮度档</span>
+              </div>
+              <div class="section-title">今日待办与生长清单</div>
+              <div class="list-group" id="homeapp-tasks"></div>
+              <div class="section-title">世界分支与日常扩展</div>
+              <div class="ext-grid">
+                <button class="ext-card-btn" data-placeholder="farming" type="button">阳台种田</button>
+                <button class="ext-card-btn" data-placeholder="cooking" type="button">深夜做饭</button>
+                <button class="ext-card-btn" data-placeholder="story-date" type="button">约会剧情</button>
+                <button class="ext-card-btn" data-placeholder="if-branch" type="button">IF 分支</button>
+                <button class="ext-card-btn" data-placeholder="dream-dungeon" type="button">梦境副本</button>
+                <button class="ext-card-btn" data-placeholder="peripherals" type="button">外设联动</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== 20. 小游戏 ==================== -->
+          <section class="app-page" id="page-games" style="display:none;">
+            <header class="app-header">
+              <h2>小游戏</h2>
+              <span class="header-meta">消磨长夜</span>
+            </header>
+            <div class="app-scroll">
+              <div class="list-group" id="games-list"></div>
+            </div>
+          </section>
+
+          <!-- ==================== 通用详情页 & 扩展占位页 ==================== -->
+          <section class="app-page" id="page-placeholder" style="display:none;">
+            <header class="app-header">
+              <h2 id="placeholder-header">功能扩展</h2>
+              <span class="header-meta" id="placeholder-badge">RESERVED</span>
+            </header>
+            <div class="app-scroll">
+              <div class="placeholder-box">
+                <div class="placeholder-emblem"></div>
+                <h3 id="placeholder-title">模块待生长</h3>
+                <p id="placeholder-desc">该扩展模块已预留入口与数据通道，将在后续迭代中逐步充实。</p>
+                <div class="placeholder-meta-list" id="placeholder-meta"></div>
+              </div>
+            </div>
+          </section>
+
+        </main>
+
+        <!-- 全局悬浮 返回 / 主屏幕 按钮 -->
+        <nav class="floating-nav" id="floating-nav" aria-label="全局导航">
+          <button class="fnav-btn" id="btn-global-back" type="button" title="返回上一页">
+            <span class="fnav-icon icon-back"></span>
+            <span>返回</span>
+          </button>
+          <span class="fnav-divider"></span>
+          <button class="fnav-btn" id="btn-global-home" type="button" title="回到主屏幕">
+            <span class="fnav-icon icon-home"></span>
+            <span>主屏幕</span>
+          </button>
+        </nav>
+
+        <!-- 底部指示条 -->
+        <div class="home-indicator" aria-hidden="true"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/main.js"></script>
+</body>
+</html>
