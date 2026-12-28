@@ -1,0 +1,1315 @@
+/* =========================================================
+   Elowen · 缓慢生长的黑白小机 · 主控制脚本与数据中心
+   页面栈调度 / 全局返回与主屏 / 20 个 App 交互与详情渲染
+   ========================================================= */
+
+(function () {
+  "use strict";
+
+  /* -------------------- 1. 核心状态与数据仓库 -------------------- */
+  const state = {
+    pageStack: ["page-home"],
+    battery: 84,
+    activeChatId: null,
+    activeMomentId: null,
+    musicPlaying: false,
+    activeTrackIndex: 0,
+    cameraFilterIndex: 0,
+    dialNumber: "",
+    settings: {
+      silentGrowth: true,
+      nightCurtain: true,
+      whisperLog: false,
+      lowBatteryGuard: true
+    }
+  };
+
+  /* 联系人与聊天记录（含文字 / 图片色块 / 语音条 / 转账 / 礼物卡片） */
+  const chatsData = [
+    {
+      id: "lin-mo",
+      name: "林墨",
+      avatar: "墨",
+      status: "在线 · 上次活跃 2分钟前",
+      preview: "[语音 0:14] 窗外的雾还没散，早点休息。",
+      time: "23:11",
+      messages: [
+        { from: "them", type: "text", content: "刚从旧书店那边回来，路过便利店给你留了一盒黑芝麻糊。", time: "22:48" },
+        { from: "me", type: "text", content: "放在门廊柜子上就好，我这会儿还在整理备忘录。", time: "22:51" },
+        { from: "them", type: "image", title: "GRAY_04 · 路灯与潮湿柏油路", caption: "22:54 拍摄于北街路口", time: "22:55" },
+        { from: "them", type: "voice", duration: "0:14", transcript: "窗外的雾还没散，楼道灯坏了一盏，明天我让物业来修。", time: "23:02" },
+        { from: "them", type: "transfer", amount: "¥ 200.00", note: "明早买热饮和面包用", status: "待查收", time: "23:05" },
+        { from: "me", type: "gift", title: "黑色亚麻书签 · 手写编号 07", note: "送给你的夜间读物夹页", time: "23:09" },
+        { from: "them", type: "text", content: "收到了。今晚别熬太晚，Elowen。", time: "23:11" }
+      ],
+      autoReplies: [
+        "嗯，我看着时间呢，你先忙手边的事。",
+        "如果觉得冷，把桌角那盏小灯调亮一格。",
+        "明天上午我去取那本绝版画册，顺路带给你。",
+        "慢慢写，不急着回复。"
+      ]
+    },
+    {
+      id: "shen-yan",
+      name: "沈砚",
+      avatar: "砚",
+      status: "离线 · 勿扰模式",
+      preview: "周六暗房冲洗完，底片我装进牛皮纸袋了。",
+      time: "19:40",
+      messages: [
+        { from: "them", type: "text", content: "上次借你的 35mm 黑白胶卷已经显影好了。", time: "19:32" },
+        { from: "them", type: "image", title: "FILM_12 · 窗格与静止的灰尘", caption: "显影液温度 20°C", time: "19:35" },
+        { from: "me", type: "text", content: "颗粒感很干净，周六我去暗房拿。", time: "19:38" },
+        { from: "them", type: "text", content: "周六暗房冲洗完，底片我装进牛皮纸袋了。", time: "19:40" }
+      ],
+      autoReplies: [
+        "收到，钥匙还在老地方。",
+        "那卷颗粒比平时粗一点，不过夜拍很稳。"
+      ]
+    },
+    {
+      id: "night-radio",
+      name: "凌晨两点电台",
+      avatar: "台",
+      status: "自动值守",
+      preview: "[礼物] 本周夜间白噪音采样集",
+      time: "昨天",
+      messages: [
+        { from: "them", type: "gift", title: "磁带采样 · 雨夜屋檐滴水", note: "时长 42 分钟 · 无损黑白压制", time: "昨天 01:20" },
+        { from: "them", type: "voice", duration: "0:09", transcript: "这里是凌晨两点电台，祝你拥有安静且不被打扰的一晚。", time: "昨天 01:22" }
+      ],
+      autoReplies: [
+        "信号接收正常。今日推荐曲目：《Midnight Static》。"
+      ]
+    }
+  ];
+
+  /* 朋友圈动态 */
+  const momentsData = [
+    {
+      id: "m1",
+      author: "Elowen",
+      time: "25分钟前",
+      text: "十月底的风开始变沉。把阳台上枯掉的薄荷剪掉一半，留下的根须或许还能熬过今年冬天。",
+      photoLabel: "MONO_ARCHIVE // 阳台陶盆与灰白晨雾",
+      likes: 12,
+      liked: false,
+      comments: [
+        { user: "林墨", text: "剪完之后记得少浇点水，这两天湿度够高。" },
+        { user: "沈砚", text: "这张的光比很好看，像是旧报纸裁下来的角。" }
+      ]
+    },
+    {
+      id: "m2",
+      author: "林墨",
+      time: "2小时前",
+      text: "在旧书摊最底下翻出一本没有扉页的诗集，夹着一张1998年的电车月票。",
+      photoLabel: "PAPER_09 // 泛黄纸角与铅字折痕",
+      likes: 8,
+      liked: true,
+      comments: [
+        { user: "Elowen", text: "能借我看两天吗？不会折页。" }
+      ]
+    },
+    {
+      id: "m3",
+      author: "沈砚",
+      time: "昨天 23:50",
+      text: "暗房门关上以后，红灯以外的世界都算作停电。",
+      photoLabel: "DARKROOM // 停表与定影槽",
+      likes: 15,
+      liked: false,
+      comments: [
+        { user: "Elowen", text: "最喜欢定影液刚倒进去的那股安静。" }
+      ]
+    }
+  ];
+
+  /* 购物订单 */
+  const shopOrders = [
+    {
+      id: "ORD-20261024-01",
+      item: "无漂白棉麻床单 · 炭灰四件套",
+      store: "素白织造局",
+      amount: "¥ 468.00",
+      status: "已签收",
+      time: "2026-10-24 16:20",
+      address: "北城区静安巷 14 号 302 室（门卫代收）",
+      note: "附赠一小袋雪松木防潮块。"
+    },
+    {
+      id: "ORD-20261022-08",
+      item: "Ilford HP5 Plus 400 黑白胶卷 × 3",
+      store: "银盐胶片仓",
+      amount: "¥ 195.00",
+      status: "运输中 · 城北分拨中心",
+      time: "2026-10-22 21:05",
+      address: "北城区静安巷 14 号 302 室",
+      note: "避光防压包装，请勿过X光机。"
+    },
+    {
+      id: "ORD-20261019-03",
+      item: "磨砂黑陶瓷手冲滤杯 + 炭烧豆 250g",
+      store: "默语咖啡器物",
+      amount: "¥ 238.00",
+      status: "已完成",
+      time: "2026-10-19 11:42",
+      address: "北城区静安巷 14 号 302 室",
+      note: "研磨度：中细，适合深夜手冲。"
+    },
+    {
+      id: "ORD-20261015-11",
+      item: "0.38mm 极细黑墨钢笔替芯（12支装）",
+      store: "纸墨文具社",
+      amount: "¥ 42.00",
+      status: "已完成",
+      time: "2026-10-15 09:18",
+      address: "北城区静安巷 14 号 302 室",
+      note: "速干防水墨水，书写不易洇纸。"
+    }
+  ];
+
+  /* 银行钱包交易记录 */
+  const bankRecords = [
+    {
+      id: "TX-9041",
+      title: "收到转账 · 林墨",
+      category: "好友往来",
+      amount: "+ ¥ 200.00",
+      time: "2026-10-24 23:05",
+      balanceAfter: "¥ 14,820.50",
+      channel: "Elowen 零钱通",
+      remark: "明早买热饮和面包用（待确认）"
+    },
+    {
+      id: "TX-9038",
+      title: "素白织造局 · 订单消费",
+      category: "居家织物",
+      amount: "- ¥ 468.00",
+      time: "2026-10-24 16:20",
+      balanceAfter: "¥ 14,620.50",
+      channel: "黑卡快捷支付 · 0419",
+      remark: "无漂白棉麻床单"
+    },
+    {
+      id: "TX-9033",
+      title: "稿费入账 · 夜间专栏结算",
+      category: "创作收入",
+      amount: "+ ¥ 3,200.00",
+      time: "2026-10-20 14:00",
+      balanceAfter: "¥ 15,088.50",
+      channel: "对公银行代发",
+      remark: "十月刊《缓慢生长的物件》专栏"
+    },
+    {
+      id: "TX-9029",
+      title: "24h 便利店 · 夜间采购",
+      category: "日常饮食",
+      amount: "- ¥ 36.50",
+      time: "2026-10-18 00:41",
+      balanceAfter: "¥ 11,888.50",
+      channel: "NFC 闪付",
+      remark: "热乌龙茶、盐面包"
+    }
+  ];
+
+  /* 备忘录长文 */
+  const notesData = [
+    {
+      id: "n1",
+      title: "十月二十四日 · 生长刻度",
+      updated: "今天 22:10",
+      preview: "如果一个人每天只比昨天多记住一件小事，一年后会不会变成一座安静的图书馆……",
+      body: "如果一个人每天只比昨天多记住一件小事，一年后会不会变成一座安静的图书馆。\n\n今天把书桌向左挪了半寸，让台灯的光不再直接打在玻璃反光面上。林墨说楼道的声控灯总是不太灵敏，我倒是觉得那样刚刚好——上楼时能听见自己踩在水泥台阶上的回声，一步一步，像是把白天的喧闹留在门外。\n\n备忘：\n1. 周六下午去沈砚的暗房拿冲洗好的黑白底片。\n2. 给阳台那盆只剩一半根须的薄荷换干燥一点的粗砂土。\n3. 睡前把小机的亮度调到最低档，留着当床头表用。"
+    },
+    {
+      id: "n2",
+      title: "关于极简黑白色阶的收集",
+      updated: "昨天 18:35",
+      preview: "并不是世界真的没有颜色，只是关掉饱和度之后，轮廓会变得诚实很多……",
+      body: "并不是世界真的没有颜色，只是关掉饱和度之后，轮廓会变得诚实很多。\n\n记录几种喜欢的灰：\n- 雨前水泥地面的深铅灰；\n- 旧报纸边缘被手指摩挲出的暖灰；\n- 凌晨四点窗帘缝里透进来的第一层银雾；\n- 炭笔用力按下去之后留在素描纸上的哑光黑。\n\n等下个月天气再冷些，想用这些色调重新画一组房间俯视图。"
+    },
+    {
+      id: "n3",
+      title: "夜间清单（勿在白天打开）",
+      updated: "10月19日",
+      preview: "一杯温白开水、把手机调成静音、拉好左窗的遮光帘……",
+      body: "1. 一杯温白开水，不要太烫。\n2. 把所有不需要立刻回复的消息留到明早九点以后。\n3. 听完一首四分钟以上的纯器乐或环境白噪音。\n4. 不回头翻看三周前的旧聊天记录。\n5. 告诉自己：慢一点也没有关系，生长本来就是听不见声音的事。"
+    }
+  ];
+
+  /* 相册（暗黑 / 加密色块照片） */
+  const galleryData = [
+    {
+      id: "p1",
+      code: "IMG_0419",
+      title: "百叶窗与斜切光线",
+      encrypted: false,
+      gradient: "linear-gradient(135deg, #3f3f46 0%, #18181b 55%, #09090b 100%)",
+      date: "2026-10-24 17:40",
+      device: "Elowen Mono 35mm",
+      desc: "下午五点四十分，光斑在书脊上停留了约七分钟，随后整面墙沉入灰暗。"
+    },
+    {
+      id: "p2",
+      code: "ENC_002",
+      title: "[加密] 深夜便利店的玻璃倒影",
+      encrypted: true,
+      gradient: "repeating-linear-gradient(120deg, #1f1f23 0 8px, #09090b 8px 16px)",
+      date: "2026-10-23 01:12",
+      device: "加密暗格 · 需触控解锁",
+      desc: "玻璃上同时映出收银台的白灯与街对面熄灯的站牌，那晚买了一瓶无糖乌龙茶。",
+      secretNote: "暗格备注：其实那天在门口站了十分钟才推门进去，只是为了躲一场突如其来的阵雨。"
+    },
+    {
+      id: "p3",
+      code: "IMG_0415",
+      title: "雨后天台的水洼",
+      encrypted: false,
+      gradient: "radial-gradient(circle at 60% 35%, #52525b 0%, #18181b 45%, #050505 100%)",
+      date: "2026-10-21 20:05",
+      device: "Elowen Mono 35mm",
+      desc: "积水里倒映出无线电塔的红点，但在黑白滤镜里只是一颗静止的白星。"
+    },
+    {
+      id: "p4",
+      code: "ENC_005",
+      title: "[加密] 未寄出的手写明信片背面",
+      encrypted: true,
+      gradient: "linear-gradient(180deg, #27272a 0%, #09090b 100%)",
+      date: "2026-10-18 23:55",
+      device: "加密暗格 · 私人档案",
+      desc: "背面只有两行钢笔字，墨迹在台灯下微微反光。",
+      secretNote: "暗格备注：写的是“愿你在每一个失眠的夜里，都能听见安静的风声”。"
+    },
+    {
+      id: "p5",
+      code: "IMG_0409",
+      title: "旧书店二楼的铁艺楼梯",
+      encrypted: false,
+      gradient: "linear-gradient(45deg, #09090b 0%, #27272a 50%, #09090b 100%)",
+      date: "2026-10-14 15:18",
+      device: "Elowen Mono 35mm",
+      desc: "踩上去会有轻微的金属回响，扶手已经被磨得发亮。"
+    },
+    {
+      id: "p6",
+      code: "IMG_0402",
+      title: "桌角熄灭的蜡烛",
+      encrypted: false,
+      gradient: "radial-gradient(circle at 50% 60%, #3f3f46 0%, #09090b 70%)",
+      date: "2026-10-10 00:30",
+      device: "Elowen Mono 35mm",
+      desc: "一缕细烟往上飘了三厘米就散掉了。"
+    }
+  ];
+
+  /* 日历与日程 */
+  const calendarData = [
+    {
+      id: "d24",
+      day: "24",
+      weekday: "周四 · 今天",
+      summary: "修剪阳台薄荷 / 取林墨留下的黑芝麻糊",
+      events: [
+        { time: "09:30", title: "整理十月专栏草稿", note: "完成第三节关于器物磨损的段落" },
+        { time: "17:40", title: "拍摄百叶窗夕照", note: "归档至 IMG_0419" },
+        { time: "23:00", title: "门廊取夜宵与静默读秒", note: "睡前切换小机至护眼深黑档" }
+      ]
+    },
+    {
+      id: "d25",
+      day: "25",
+      weekday: "周五 · 明日",
+      summary: "回复编辑邮件 / 路过花鸟市场买粗砂土",
+      events: [
+        { time: "10:00", title: "交寄下月排版确认单", note: "纯黑白图文版式" },
+        { time: "16:30", title: "去南巷买粗砂土与黑陶底碟", note: "顺路买两支 0.38 笔芯" }
+      ]
+    },
+    {
+      id: "d26",
+      day: "26",
+      weekday: "周六",
+      summary: "去沈砚暗房拿胶卷底片 / 夜间共读时间",
+      events: [
+        { time: "14:00", title: "前往旧厂区暗房", note: "携带牛皮纸袋与零钱" },
+        { time: "21:30", title: "与林墨线上同步听唱片", note: "预留音乐 App「一起听歌」入口" }
+      ]
+    }
+  ];
+
+  /* 其他 13 个 App 的独立数据 */
+  const phoneRecentsData = [
+    { name: "林墨", number: "138-0419-0712", type: "呼入 · 02分18秒", time: "21:05" },
+    { name: "沈砚", number: "139-2204-8810", type: "呼出 · 00分49秒", time: "昨天" },
+    { name: "物业值班室", number: "010-6642-1190", type: "未接来电", time: "10-21" }
+  ];
+
+  const smsData = [
+    { sender: "银盐胶片仓", time: "今天 18:12", text: "【物流提醒】您的包裹（Ilford HP5 Plus 400）已到达城北分拨中心，预计明日送达。" },
+    { sender: "Elowen 系统", time: "今天 08:00", text: "昨日夜间电量消耗 6%，共记录 3 条备忘碎片，当前处于低打扰模式。" },
+    { sender: "林墨", time: "10-22", text: "雨伞我放在你门口鞋柜右侧的伞架里了，明天出门记得带。" }
+  ];
+
+  const musicTracks = [
+    { title: "Midnight Static", artist: "Elowen · 白噪音唱片", duration: "04:12" },
+    { title: "Rain on Slate Roof", artist: "Mono Field Recordings", duration: "05:38" },
+    { title: "Empty Tram at 01:00", artist: "City Nocturne", duration: "03:49" },
+    { title: "Paper & Graphite", artist: "Quiet Desk", duration: "04:55" }
+  ];
+
+  const mapPlacesData = [
+    { name: "旧书店 · 折页阁", dist: "420m · 步行 6 分钟", desc: "木门推开有轻微铃声，二楼角落常年空着一把藤椅。" },
+    { name: "天台 · 7号楼顶层", dist: "就在楼上 · 密码 0419", desc: "风很大，晚上能看清北边立交桥的车灯轨迹。" },
+    { name: "24h 便利店 · 北街口", dist: "280m · 营业中", desc: "冰柜玻璃总有一点水雾，热饮柜常备无糖乌龙茶。" }
+  ];
+
+  const weatherData = [
+    { slot: "现在 · 23:00", cond: "微雾", temp: "14°" },
+    { slot: "02:00", cond: "浓雾", temp: "12°" },
+    { slot: "06:00", cond: "阴转薄雾", temp: "11°" },
+    { slot: "12:00", cond: "多云间晴", temp: "18°" }
+  ];
+
+  const alarmsData = [
+    { id: "a1", time: "07:30", label: "清晨起风 · 轻微震动", enabled: true },
+    { id: "a2", time: "14:00", label: "周六暗房取片提醒", enabled: true },
+    { id: "a3", time: "23:30", label: "熄灯与呼吸放缓", enabled: false }
+  ];
+
+  const filesData = [
+    { name: "Elowen_Growth_Log_Oct.md", size: "18 KB", date: "今天 22:10", preview: "记录十月每日微小的观察、湿度变化以及书架整理进度。" },
+    { name: "Darkroom_Exposure_Notes.txt", size: "6 KB", date: "10-22", preview: "显影液 1+1 稀释比例与 20°C 恒温搅动周期记录。" },
+    { name: "Night_Walk_Route.gpx", size: "42 KB", date: "10-19", preview: "从静安巷出发，绕过旧书店与北街便利店的 2.4 公里夜间散步路线。" }
+  ];
+
+  const cameraFilters = [
+    { name: "高对比黑白胶片", bg: "radial-gradient(circle at 50% 45%, #27272a 0%, #09090b 80%)" },
+    { name: "银盐低颗粒浅灰", bg: "linear-gradient(160deg, #3f3f46 0%, #18181b 75%)" },
+    { name: "暗房微弱红外感", bg: "radial-gradient(circle at 40% 40%, #52525b 0%, #050505 85%)" }
+  ];
+
+  const homeTasksData = [
+    { id: "t1", title: "给阳台薄荷更换干燥粗砂土", done: false },
+    { id: "t2", title: "用湿布擦拭桌面玻璃与钢笔笔帽", done: true },
+    { id: "t3", title: "整理十月冲洗出来的三卷底片编号", done: false }
+  ];
+
+  const placeholderCatalog = {
+    "group-chat": { header: "建群 / 多人群聊", badge: "GROUP", title: "多人聊天室（扩展入口）", desc: "这里将用于拉起 Elowen、林墨、沈砚等人的多方对话，支持群公告与成员私聊跳转。", meta: ["支持：多角色同屏发声", "状态：已接入主导航栈，待补充群聊数据"] },
+    "voice-room": { header: "语音通话房", badge: "VOICE", title: "夜间低噪语音室", desc: "用于模拟实时语音连线、环境白噪音混音与静音陪伴模式。", meta: ["采样：单声道温暖底噪", "状态：界面入口就绪"] },
+    "alt-account": { header: "通讯小号", badge: "ALT-ID", title: "只读小号 · 影子视窗", desc: "切换至匿名或备份小号身份，查看不同的朋友圈权限与未公开草稿。", meta: ["当前账号：Elowen_Main", "备用账号：Shadow_0419"] },
+    "chat-profile": { header: "联系人档案", badge: "PROFILE", title: "关系档案与亲密刻度", desc: "展示联系人备注、共同记忆碎片、专属铃声以及隐藏好感事件。", meta: ["可见度：私密", "状态：随对话缓慢生长"] },
+    "chat-file": { header: "发送文件", badge: "FILE", title: "文件传输抽屉", desc: "支持在对话中直接投递备忘录手稿、歌单或加密压缩包。", meta: ["格式：.md / .txt / .mono", "状态：已预留"] },
+    "chat-voice": { header: "发送语音", badge: "AUDIO", title: "语音条录制器", desc: "按住录制模拟语音条，附带实时声波纹与自动文字转写。", meta: ["时长上限：60秒", "状态：已预留"] },
+    "chat-gallery": { header: "图库选图", badge: "IMAGE", title: "从暗房相册发送影像", desc: "直接选取黑白相册内的胶片色块发送至聊天窗口。", meta: ["来源：本地相册 6 张影像", "状态：已预留"] },
+    "chat-gift": { header: "赠送礼物", badge: "GIFT", title: "心意小物橱窗", desc: "可挑选钢笔、旧书、热饮或胶卷等礼物卡片送给联系人。", meta: ["包装：牛皮纸 + 细麻绳", "状态：已预留"] },
+    "chat-transfer": { header: "虚拟转账", badge: "PAY", title: "零钱转账面板", desc: "向联系人发出带有附言的虚拟转账卡片，并自动同步至钱包账单。", meta: ["关联账户：ELOWEN BLACK CARD", "状态：已预留"] },
+    "forum": { header: "隐秘论坛", badge: "FORUM", title: "城北夜间匿名版", desc: "黑白极简BBS风格社区，浏览都市怪谈、旧物交换与深夜电台点歌帖。", meta: ["在线人数：19", "版规：禁止喧哗"] },
+    "virtual-circle": { header: "虚拟朋友圈", badge: "FEED+", title: "时间线深度扩展", desc: "支持筛选分组可见动态、定时发送与夜间心情标签。", meta: ["当前状态：已实现基础点赞与评论"] },
+    "takeout": { header: "深夜外卖", badge: "FOOD", title: "24小时热食与热饮外送", desc: "点选盐面包、黑芝麻糊或热乌龙茶，追踪配送骑手在雨夜地图上的移动。", meta: ["配送范围：静安巷方圆 3 公里", "状态：已预留"] },
+    "wardrobe": { header: "黑白服饰间", badge: "OUTFIT", title: "衣橱搭配与材质记录", desc: "收录羊绒开衫、风衣、帆布鞋等黑白灰单品，随天气 App 自动建议穿搭。", meta: ["风格：极简 / 宽松 / 纯棉", "状态：已预留"] },
+    "virtual-transfer": { header: "虚拟转账", badge: "BANK+", title: "银行卡与收支扩展", desc: "支持向任意角色转账、设置零花钱限额或生成月度极简账单图表。", meta: ["尾号：0419", "状态：已预留"] },
+    "secret-diary": { header: "心事簿", badge: "DIARY", title: "仅限本人解锁的心事簿", desc: "比普通备忘录更私密的情绪碎纸机，记录无法发出的句子。", meta: ["加密：四位数字暗锁", "状态：已预留"] },
+    "private-vault": { header: "加密暗格", badge: "VAULT", title: "双重加密影像保险箱", desc: "收纳未曾洗出的胶片与带日期批注的私密图文。", meta: ["当前隐藏数：2 项", "状态：已预留"] },
+    "heart-calendar": { header: "心动日历", badge: "HEART", title: "纪念日与微妙瞬间标记", desc: "记录第一次淋雨、第一次一起听歌以及情绪起伏的细微刻度。", meta: ["已标记日期：10月24日", "状态：已预留"] },
+    "listen-together": { header: "一起听歌", badge: "SYNC", title: "双人同步黑胶播放器", desc: "与在线联系人共用同一张黑胶唱片，同步进度条与实时弹幕耳语。", meta: ["当前曲目：Midnight Static", "状态：已预留"] },
+    "date-route": { header: "约会路线", badge: "ROUTE", title: "慢步散步与约会轨迹", desc: "串联旧书店、便利店与天台的夜间散步规划。", meta: ["推荐耗时：45 分钟", "状态：已预留"] },
+    "mcp-ext": { header: "MCP 扩展", badge: "MCP", title: "外部工具与模型接口面板", desc: "预留 GitHub / 本地记忆 / 智能硬件联动接口配置说明。", meta: ["协议版本：MCP Ready", "状态：仅做扩展说明"] },
+    "co-read": { header: "共读计划", badge: "READ", title: "双人共读笔记与划重点", desc: "与朋友一起读同一本诗集或小说，互相看见对方折角处的批注。", meta: ["当前书目：《缓慢的信件》", "状态：已预留"] },
+    "smart-home": { header: "智能家居", badge: "HOME", title: "房间灯光与加湿器中控", desc: "一键调节台灯色温、窗帘开合与留声机定时关闭。", meta: ["室内温度：21°C", "状态：已预留"] },
+    "farming": { header: "阳台种田", badge: "PLANT", title: "慢生长植物观察日志", desc: "每天浇水、松土、记录叶片发芽长度的纯文字养成小游戏。", meta: ["当前作物：薄荷、迷迭香", "状态：已预留"] },
+    "cooking": { header: "深夜做饭", badge: "COOK", title: "一人食或两人份夜宵厨房", desc: "按步骤煮一碗热汤面或烤两片吐司，触发不同的对话气泡。", meta: ["食材库存：鸡蛋、面条、黑芝麻", "状态：已预留"] },
+    "story-date": { header: "约会剧情", badge: "STORY", title: "交互式短篇约会章节", desc: "在雨夜便利店或天台开启多分支选项的文字约会。", meta: ["可触发人物：林墨 / 沈砚", "状态：已预留"] },
+    "if-branch": { header: "IF 分支", badge: "IF", title: "如果当时没有错过", desc: "探索平行时间线里的不同选择与隐藏结局档案。", meta: ["已解锁分支：0 / 4", "状态：已预留"] },
+    "dream-dungeon": { header: "梦境副本", badge: "DREAM", title: "凌晨三点的意识迷宫", desc: "纯黑白文字探索副本，收集散落的记忆碎片解锁特殊称呼。", meta: ["当前精神值：稳定", "状态：已预留"] },
+    "peripherals": { header: "外设联动", badge: "IO", title: "外设与桌面硬件联动", desc: "蓝牙机械键盘、电子墨水屏与桌面时钟的同步协议。", meta: ["连接方式：BLE 5.3", "状态：已预留"] }
+  };
+
+  /* -------------------- 2. 导航与页面栈引擎 -------------------- */
+  const allPages = Array.from(document.querySelectorAll(".app-page"));
+  const btnGlobalBack = document.getElementById("btn-global-back");
+  const btnGlobalHome = document.getElementById("btn-global-home");
+
+  function showPage(pageId, pushToStack = true) {
+    const target = document.getElementById(pageId);
+    if (!target) return;
+
+    allPages.forEach((p) => {
+      p.style.display = "none";
+      p.classList.remove("is-active");
+    });
+
+    target.style.display = pageId === "page-home" ? "block" : "flex";
+    target.classList.add("is-active");
+
+    if (pushToStack) {
+      const top = state.pageStack[state.pageStack.length - 1];
+      if (top !== pageId) {
+        state.pageStack.push(pageId);
+      }
+    }
+
+    updateFloatingNav();
+  }
+
+  function goBack() {
+    if (state.pageStack.length <= 1) return;
+    state.pageStack.pop();
+    const prevId = state.pageStack[state.pageStack.length - 1] || "page-home";
+    showPage(prevId, false);
+  }
+
+  function goHome() {
+    state.pageStack = ["page-home"];
+    showPage("page-home", false);
+  }
+
+  function updateFloatingNav() {
+    const isHome = state.pageStack.length <= 1 && state.pageStack[0] === "page-home";
+    btnGlobalBack.disabled = isHome;
+    btnGlobalHome.disabled = isHome;
+  }
+
+  btnGlobalBack.addEventListener("click", goBack);
+  btnGlobalHome.addEventListener("click", goHome);
+
+  /* -------------------- 3. 状态栏实时时钟与电量 -------------------- */
+  function syncClock() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    const ss = String(now.getSeconds()).padStart(2, "0");
+    const hm = `${hh}:${mm}`;
+
+    const statusTime = document.getElementById("status-time");
+    const desktopClock = document.getElementById("desktop-clock");
+    const clockBigTime = document.getElementById("clock-big-time");
+    if (statusTime) statusTime.textContent = hm;
+    if (desktopClock) desktopClock.textContent = hm;
+    if (clockBigTime) clockBigTime.textContent = `${hh}:${mm}:${ss}`;
+  }
+
+  function syncBatteryUI() {
+    const bar = document.getElementById("status-battery-bar");
+    const txt = document.getElementById("status-battery-text");
+    if (bar) bar.style.width = `${state.battery}%`;
+    if (txt) txt.textContent = `${state.battery}%`;
+  }
+
+  syncClock();
+  syncBatteryUI();
+  setInterval(syncClock, 1000);
+
+  /* -------------------- 4. 桌面 20 App 入口与全局跳转 -------------------- */
+  document.getElementById("desktop-grid").addEventListener("click", (e) => {
+    const tile = e.target.closest(".app-tile");
+    if (!tile) return;
+    const appKey = tile.getAttribute("data-app");
+    openApp(appKey);
+  });
+
+  document.body.addEventListener("click", (e) => {
+    const jumpBtn = e.target.closest("[data-app-jump]");
+    if (jumpBtn) {
+      openApp(jumpBtn.getAttribute("data-app-jump"));
+      return;
+    }
+
+    const phBtn = e.target.closest("[data-placeholder]");
+    if (phBtn) {
+      openPlaceholder(phBtn.getAttribute("data-placeholder"));
+    }
+  });
+
+  function openApp(appKey) {
+    const pageId = `page-${appKey}`;
+    if (appKey === "settings") renderSettings();
+    if (appKey === "health") renderHealth();
+    if (appKey === "study") renderStudy();
+    showPage(pageId, true);
+  }
+
+  function openPlaceholder(key) {
+    const info = placeholderCatalog[key] || {
+      header: "功能扩展",
+      badge: "RESERVED",
+      title: "模块待生长",
+      desc: "该入口已在 Elowen 小机中预留，后续将接入完整交互。",
+      meta: ["状态：等待扩展"]
+    };
+
+    document.getElementById("placeholder-header").textContent = info.header;
+    document.getElementById("placeholder-badge").textContent = info.badge;
+    document.getElementById("placeholder-title").textContent = info.title;
+    document.getElementById("placeholder-desc").textContent = info.desc;
+
+    const metaEl = document.getElementById("placeholder-meta");
+    metaEl.innerHTML = info.meta
+      .map((line) => `<div class="detail-row"><span class="detail-key">信息</span><span class="detail-val">${line}</span></div>`)
+      .join("");
+
+    showPage("page-placeholder", true);
+  }
+
+  /* -------------------- 5. 社交聊天 App -------------------- */
+  function renderChatList() {
+    const listEl = document.getElementById("chat-list");
+    listEl.innerHTML = chatsData
+      .map(
+        (c) => `
+      <button class="list-card" data-chat-id="${c.id}" type="button">
+        <span class="avatar-mono">${c.avatar}</span>
+        <span class="card-main">
+          <div class="card-title">${c.name}</div>
+          <div class="card-sub">${c.preview}</div>
+        </span>
+        <span class="card-meta">${c.time}</span>
+      </button>`
+      )
+      .join("");
+  }
+
+  document.getElementById("chat-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-chat-id]");
+    if (!btn) return;
+    openChatDetail(btn.getAttribute("data-chat-id"));
+  });
+
+  function openChatDetail(chatId) {
+    const chat = chatsData.find((c) => c.id === chatId);
+    if (!chat) return;
+    state.activeChatId = chatId;
+    document.getElementById("chat-detail-name").textContent = chat.name;
+    document.getElementById("chat-detail-status").textContent = chat.status;
+    renderChatMessages(chat);
+    showPage("page-chat-detail", true);
+  }
+
+  function renderChatMessages(chat) {
+    const box = document.getElementById("chat-messages");
+    box.innerHTML = chat.messages
+      .map((m) => {
+        let inner = "";
+        if (m.type === "text") {
+          inner = `<div class="msg-bubble">${escapeHtml(m.content)}</div>`;
+        } else if (m.type === "image") {
+          inner = `
+            <div class="msg-img-block">
+              <strong>${escapeHtml(m.title)}</strong>
+              <span>${escapeHtml(m.caption)}</span>
+            </div>`;
+        } else if (m.type === "voice") {
+          inner = `
+            <div class="msg-bubble msg-voice" title="${escapeHtml(m.transcript)}">
+              <span class="voice-waves"><i></i><i></i><i></i><i></i><i></i></span>
+              <span>${m.duration}</span>
+              <span style="font-size:11px;opacity:.75;">${escapeHtml(m.transcript)}</span>
+            </div>`;
+        } else if (m.type === "transfer") {
+          inner = `
+            <div class="msg-card-box">
+              <div class="card-tag">转账 · ${escapeHtml(m.status)}</div>
+              <div class="card-val">${escapeHtml(m.amount)}</div>
+              <div class="card-note">${escapeHtml(m.note)}</div>
+            </div>`;
+        } else if (m.type === "gift") {
+          inner = `
+            <div class="msg-card-box">
+              <div class="card-tag">礼物卡片</div>
+              <div class="card-val" style="font-size:13px;">${escapeHtml(m.title)}</div>
+              <div class="card-note">${escapeHtml(m.note)}</div>
+            </div>`;
+        }
+        return `<div class="msg-row ${m.from}">${inner}<span class="msg-time">${m.time}</span></div>`;
+      })
+      .join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function sendChatMessage() {
+    const input = document.getElementById("chat-input");
+    const text = input.value.trim();
+    if (!text || !state.activeChatId) return;
+    const chat = chatsData.find((c) => c.id === state.activeChatId);
+    if (!chat) return;
+
+    const now = new Date();
+    const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+
+    chat.messages.push({ from: "me", type: "text", content: text, time: hm });
+    chat.preview = text;
+    chat.time = "刚刚";
+    input.value = "";
+
+    renderChatMessages(chat);
+    renderChatList();
+
+    setTimeout(() => {
+      const reply = chat.autoReplies[Math.floor(Math.random() * chat.autoReplies.length)];
+      chat.messages.push({ from: "them", type: "text", content: reply, time: hm });
+      chat.preview = reply;
+      if (state.activeChatId === chat.id) renderChatMessages(chat);
+      renderChatList();
+    }, 550);
+  }
+
+  document.getElementById("chat-send-btn").addEventListener("click", sendChatMessage);
+  document.getElementById("chat-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") sendChatMessage();
+  });
+
+  /* -------------------- 6. 朋友圈 / 社区 -------------------- */
+  function renderMoments() {
+    const listEl = document.getElementById("moments-list");
+    listEl.innerHTML = momentsData
+      .map(
+        (m) => `
+      <article class="moment-card">
+        <div class="moment-head">
+          <span class="moment-author">${m.author}</span>
+          <span class="moment-time">${m.time}</span>
+        </div>
+        <p class="moment-text">${escapeHtml(m.text)}</p>
+        <div class="moment-photo-stub">${escapeHtml(m.photoLabel)}</div>
+        <div class="moment-actions">
+          <button class="pill-btn ${m.liked ? "primary-mono" : ""}" data-like-id="${m.id}" type="button">
+            ${m.liked ? "已赞" : "赞"} · ${m.likes}
+          </button>
+          <button class="pill-btn" data-moment-id="${m.id}" type="button">
+            评论 · ${m.comments.length}
+          </button>
+        </div>
+      </article>`
+      )
+      .join("");
+  }
+
+  document.getElementById("moments-list").addEventListener("click", (e) => {
+    const likeBtn = e.target.closest("[data-like-id]");
+    if (likeBtn) {
+      const m = momentsData.find((item) => item.id === likeBtn.getAttribute("data-like-id"));
+      if (m) {
+        m.liked = !m.liked;
+        m.likes += m.liked ? 1 : -1;
+        renderMoments();
+      }
+      return;
+    }
+
+    const detailBtn = e.target.closest("[data-moment-id]");
+    if (detailBtn) {
+      openMomentDetail(detailBtn.getAttribute("data-moment-id"));
+    }
+  });
+
+  function openMomentDetail(momentId) {
+    const m = momentsData.find((item) => item.id === momentId);
+    if (!m) return;
+    state.activeMomentId = momentId;
+    const body = document.getElementById("moments-detail-body");
+    body.innerHTML = `
+      <div class="moment-card" style="margin-bottom:12px;">
+        <div class="moment-head">
+          <span class="moment-author">${m.author}</span>
+          <span class="moment-time">${m.time}</span>
+        </div>
+        <p class="moment-text">${escapeHtml(m.text)}</p>
+        <div class="moment-photo-stub">${escapeHtml(m.photoLabel)}</div>
+        <div class="card-sub">获赞 ${m.likes} 次</div>
+      </div>
+      <div class="section-title">全部评论 (${m.comments.length})</div>
+      <div class="list-group" style="margin-bottom:12px;">
+        ${m.comments
+          .map(
+            (c) => `
+          <div class="detail-panel" style="padding:10px 12px;">
+            <div style="font-size:12px;font-weight:600;margin-bottom:3px;">${escapeHtml(c.user)}</div>
+            <div style="font-size:13px;color:var(--text-secondary);">${escapeHtml(c.text)}</div>
+          </div>`
+          )
+          .join("")}
+      </div>
+      <div class="chat-input-row">
+        <input type="text" id="moment-comment-input" placeholder="留下一条简短评论…" />
+        <button class="send-btn" id="moment-comment-submit" type="button">发送</button>
+      </div>
+    `;
+
+    document.getElementById("moment-comment-submit").addEventListener("click", () => {
+      const inp = document.getElementById("moment-comment-input");
+      const val = inp.value.trim();
+      if (!val) return;
+      m.comments.push({ user: "Elowen", text: val });
+      renderMoments();
+      openMomentDetail(m.id);
+    });
+
+    showPage("page-moments-detail", true);
+  }
+
+  /* -------------------- 7. 购物订单 -------------------- */
+  function renderShop() {
+    const listEl = document.getElementById("shop-list");
+    listEl.innerHTML = shopOrders
+      .map(
+        (o) => `
+      <button class="list-card" data-order-id="${o.id}" type="button">
+        <span class="card-main">
+          <div class="card-title">${escapeHtml(o.item)}</div>
+          <div class="card-sub">${escapeHtml(o.store)} · ${escapeHtml(o.status)}</div>
+        </span>
+        <span class="card-meta">${escapeHtml(o.amount)}</span>
+      </button>`
+      )
+      .join("");
+  }
+
+  document.getElementById("shop-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-order-id]");
+    if (!btn) return;
+    const order = shopOrders.find((o) => o.id === btn.getAttribute("data-order-id"));
+    if (!order) return;
+
+    document.getElementById("shop-detail-body").innerHTML = `
+      <div class="detail-panel">
+        <div class="detail-row"><span class="detail-key">订单编号</span><span class="detail-val">${order.id}</span></div>
+        <div class="detail-row"><span class="detail-key">商品名称</span><span class="detail-val">${escapeHtml(order.item)}</span></div>
+        <div class="detail-row"><span class="detail-key">店铺</span><span class="detail-val">${escapeHtml(order.store)}</span></div>
+        <div class="detail-row"><span class="detail-key">下单时间</span><span class="detail-val">${order.time}</span></div>
+        <div class="detail-row"><span class="detail-key">收货地址</span><span class="detail-val">${escapeHtml(order.address)}</span></div>
+        <div class="detail-row"><span class="detail-key">实付金额</span><span class="detail-val">${order.amount}</span></div>
+        <div class="detail-row"><span class="detail-key">物流状态</span><span class="detail-val">${escapeHtml(order.status)}</span></div>
+        <div class="detail-row"><span class="detail-key">订单备注</span><span class="detail-val">${escapeHtml(order.note)}</span></div>
+      </div>`;
+    showPage("page-shop-detail", true);
+  });
+
+  /* -------------------- 8. 钱包银行 -------------------- */
+  function renderBank() {
+    const listEl = document.getElementById("bank-list");
+    listEl.innerHTML = bankRecords
+      .map(
+        (tx) => `
+      <button class="list-card" data-tx-id="${tx.id}" type="button">
+        <span class="card-main">
+          <div class="card-title">${escapeHtml(tx.title)}</div>
+          <div class="card-sub">${tx.category} · ${tx.time}</div>
+        </span>
+        <span class="card-meta" style="color:var(--text-primary);font-weight:600;">${tx.amount}</span>
+      </button>`
+      )
+      .join("");
+  }
+
+  document.getElementById("bank-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tx-id]");
+    if (!btn) return;
+    const tx = bankRecords.find((item) => item.id === btn.getAttribute("data-tx-id"));
+    if (!tx) return;
+
+    document.getElementById("bank-detail-body").innerHTML = `
+      <div class="bank-card-hero">
+        <span class="bank-label">${escapeHtml(tx.title)}</span>
+        <div class="bank-balance">${tx.amount}</div>
+        <div class="bank-sub">交易后余额 ${tx.balanceAfter}</div>
+      </div>
+      <div class="detail-panel">
+        <div class="detail-row"><span class="detail-key">流水号</span><span class="detail-val">${tx.id}</span></div>
+        <div class="detail-row"><span class="detail-key">交易时间</span><span class="detail-val">${tx.time}</span></div>
+        <div class="detail-row"><span class="detail-key">分类</span><span class="detail-val">${tx.category}</span></div>
+        <div class="detail-row"><span class="detail-key">支付通道</span><span class="detail-val">${escapeHtml(tx.channel)}</span></div>
+        <div class="detail-row"><span class="detail-key">附言备注</span><span class="detail-val">${escapeHtml(tx.remark)}</span></div>
+      </div>`;
+    showPage("page-bank-detail", true);
+  });
+
+  /* -------------------- 9. 备忘录 -------------------- */
+  function renderNotes() {
+    const listEl = document.getElementById("notes-list");
+    listEl.innerHTML = notesData
+      .map(
+        (n) => `
+      <button class="list-card" data-note-id="${n.id}" type="button">
+        <span class="card-main">
+          <div class="card-title">${escapeHtml(n.title)}</div>
+          <div class="card-sub">${escapeHtml(n.preview)}</div>
+        </span>
+        <span class="card-meta">${n.updated}</span>
+      </button>`
+      )
+      .join("");
+  }
+
+  document.getElementById("notes-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-note-id]");
+    if (!btn) return;
+    const note = notesData.find((n) => n.id === btn.getAttribute("data-note-id"));
+    if (!note) return;
+
+    document.getElementById("notes-detail-title").textContent = note.title;
+    document.getElementById("notes-detail-body").innerHTML = `
+      <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">最后更新：${note.updated}</div>
+      <div class="note-article">${escapeHtml(note.body)}</div>`;
+    showPage("page-notes-detail", true);
+  });
+
+  /* -------------------- 10. 相册（暗黑 / 加密照片） -------------------- */
+  function renderGallery() {
+    const gridEl = document.getElementById("gallery-grid");
+    gridEl.innerHTML = galleryData
+      .map(
+        (p) => `
+      <button class="photo-tile ${p.encrypted ? "encrypted" : ""}" data-photo-id="${p.id}" style="background:${p.gradient};" type="button">
+        <span class="photo-code">${p.code}</span>
+        <span class="card-sub" style="font-size:10px;">${escapeHtml(p.title)}</span>
+      </button>`
+      )
+      .join("");
+  }
+
+  document.getElementById("gallery-grid").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-photo-id]");
+    if (!btn) return;
+    const photo = galleryData.find((p) => p.id === btn.getAttribute("data-photo-id"));
+    if (!photo) return;
+
+    const body = document.getElementById("gallery-detail-body");
+    body.innerHTML = `
+      <div class="photo-preview-box" style="background:${photo.gradient};">
+        <span>${photo.code} · ${escapeHtml(photo.title)}</span>
+      </div>
+      <div class="detail-panel" style="margin-bottom:12px;">
+        <div class="detail-row"><span class="detail-key">拍摄时间</span><span class="detail-val">${photo.date}</span></div>
+        <div class="detail-row"><span class="detail-key">记录设备</span><span class="detail-val">${escapeHtml(photo.device)}</span></div>
+        <div class="detail-row"><span class="detail-key">画面说明</span><span class="detail-val">${escapeHtml(photo.desc)}</span></div>
+      </div>
+      ${
+        photo.encrypted
+          ? `<button class="pill-btn primary-mono" id="unlock-secret-photo" type="button" style="width:100%;padding:10px;">解密暗格附注</button>
+             <div class="note-article" id="secret-photo-note" style="display:none;margin-top:10px;">${escapeHtml(photo.secretNote || "")}</div>`
+          : ""
+      }
+    `;
+
+    const unlockBtn = document.getElementById("unlock-secret-photo");
+    if (unlockBtn) {
+      unlockBtn.addEventListener("click", () => {
+        document.getElementById("secret-photo-note").style.display = "block";
+        unlockBtn.textContent = "已解锁 · 暗格只读";
+        unlockBtn.disabled = true;
+      });
+    }
+
+    showPage("page-gallery-detail", true);
+  });
+
+  /* -------------------- 11. 日历 / 日程 -------------------- */
+  function renderCalendar() {
+    const listEl = document.getElementById("calendar-list");
+    listEl.innerHTML = calendarData
+      .map(
+        (d) => `
+      <button class="cal-day-card" data-cal-id="${d.id}" type="button">
+        <span class="cal-day-num">${d.day}</span>
+        <span class="card-main">
+          <div class="card-title">${d.weekday}</div>
+          <div class="card-sub">${escapeHtml(d.summary)}</div>
+        </span>
+        <span class="card-meta">${d.events.length} 项</span>
+      </button>`
+      )
+      .join("");
+  }
+
+  document.getElementById("calendar-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-cal-id]");
+    if (!btn) return;
+    const dayObj = calendarData.find((d) => d.id === btn.getAttribute("data-cal-id"));
+    if (!dayObj) return;
+
+    document.getElementById("calendar-detail-body").innerHTML = `
+      <div class="calendar-month-bar">10月${dayObj.day}日 · ${dayObj.weekday}</div>
+      <div class="list-group">
+        ${dayObj.events
+          .map(
+            (ev) => `
+          <div class="detail-panel">
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">${ev.time}</div>
+            <div style="font-size:14px;font-weight:600;margin-bottom:4px;">${escapeHtml(ev.title)}</div>
+            <div style="font-size:12px;color:var(--text-secondary);">${escapeHtml(ev.note)}</div>
+          </div>`
+          )
+          .join("")}
+      </div>`;
+    showPage("page-calendar-detail", true);
+  });
+
+  /* -------------------- 12. 电话 / 短信 / 音乐 / 地图 / 天气 / 时钟 / 文件 / 相机 -------------------- */
+  // 电话
+  const dialDisplay = document.getElementById("phone-dial-display");
+  document.getElementById("phone-dial-pad").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-digit]");
+    if (!btn) return;
+    if (state.dialNumber.length < 15) {
+      state.dialNumber += btn.getAttribute("data-digit");
+      dialDisplay.textContent = state.dialNumber;
+    }
+  });
+  document.getElementById("phone-clear-btn").addEventListener("click", () => {
+    state.dialNumber = "";
+    dialDisplay.textContent = "输入号码或选择通话记录";
+  });
+  document.getElementById("phone-call-btn").addEventListener("click", () => {
+    const target = state.dialNumber || "138-0419-0712";
+    dialDisplay.textContent = `正在静音接通：${target} …`;
+    setTimeout(() => {
+      dialDisplay.textContent = `已接通（仅保留波形）：${target}`;
+    }, 900);
+  });
+  document.getElementById("phone-recents").innerHTML = phoneRecentsData
+    .map(
+      (r) => `
+    <button class="list-card" data-call-num="${r.number}" type="button">
+      <span class="card-main">
+        <div class="card-title">${r.name}</div>
+        <div class="card-sub">${r.number} · ${r.type}</div>
+      </span>
+      <span class="card-meta">${r.time}</span>
+    </button>`
+    )
+    .join("");
+  document.getElementById("phone-recents").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-call-num]");
+    if (!btn) return;
+    state.dialNumber = btn.getAttribute("data-call-num");
+    dialDisplay.textContent = state.dialNumber;
+  });
+
+  // 短信
+  document.getElementById("sms-list").innerHTML = smsData
+    .map(
+      (s) => `
+    <div class="detail-panel">
+      <div class="moment-head">
+        <span class="moment-author">${s.sender}</span>
+        <span class="moment-time">${s.time}</span>
+      </div>
+      <div style="font-size:13px;color:var(--text-secondary);line-height:1.55;">${escapeHtml(s.text)}</div>
+    </div>`
+    )
+    .join("");
+
+  // 音乐
+  function renderMusic() {
+    const track = musicTracks[state.activeTrackIndex];
+    document.getElementById("music-now-title").textContent = track.title;
+    document.getElementById("music-now-artist").textContent = track.artist;
+    document.getElementById("vinyl-disc").classList.toggle("spinning", state.musicPlaying);
+
+    document.getElementById("music-list").innerHTML = musicTracks
+      .map(
+        (t, idx) => `
+      <button class="list-card" data-track-idx="${idx}" type="button" style="${idx === state.activeTrackIndex ? "border-color:var(--mono-white);" : ""}">
+        <span class="card-main">
+          <div class="card-title">${t.title}</div>
+          <div class="card-sub">${t.artist}</div>
+        </span>
+        <span class="card-meta">${idx === state.activeTrackIndex && state.musicPlaying ? "播放中" : t.duration}</span>
+      </button>`
+      )
+      .join("");
+  }
+  document.getElementById("music-toggle-btn").addEventListener("click", () => {
+    state.musicPlaying = !state.musicPlaying;
+    renderMusic();
+  });
+  document.getElementById("music-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-track-idx]");
+    if (!btn) return;
+    state.activeTrackIndex = Number(btn.getAttribute("data-track-idx"));
+    state.musicPlaying = true;
+    renderMusic();
+  });
+
+  // 地图
+  document.getElementById("map-places").innerHTML = mapPlacesData
+    .map(
+      (p) => `
+    <div class="detail-panel">
+      <div class="moment-head">
+        <span class="moment-author">${p.name}</span>
+        <span class="moment-time">${p.dist}</span>
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);line-height:1.5;">${p.desc}</div>
+    </div>`
+    )
+    .join("");
+
+  // 天气
+  document.getElementById("weather-forecast").innerHTML = weatherData
+    .map(
+      (w) => `
+    <div class="list-card">
+      <span class="card-main"><div class="card-title">${w.slot}</div><div class="card-sub">${w.cond}</div></span>
+      <span class="card-meta" style="font-size:15px;color:var(--text-primary);">${w.temp}</span>
+    </div>`
+    )
+    .join("");
+
+  // 时钟闹钟
+  function renderAlarms() {
+    const box = document.getElementById("clock-alarms");
+    box.innerHTML = alarmsData
+      .map(
+        (a) => `
+      <button class="list-card" data-alarm-id="${a.id}" type="button">
+        <span class="card-main">
+          <div class="card-title">${a.time}</div>
+          <div class="card-sub">${a.label}</div>
+        </span>
+        <span class="toggle-switch ${a.enabled ? "on" : ""}"></span>
+      </button>`
+      )
+      .join("");
+  }
+  document.getElementById("clock-alarms").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-alarm-id]");
+    if (!btn) return;
+    const al = alarmsData.find((item) => item.id === btn.getAttribute("data-alarm-id"));
+    if (al) {
+      al.enabled = !al.enabled;
+      renderAlarms();
+    }
+  });
+
+  // 文件
+  document.getElementById("files-list").innerHTML = filesData
+    .map(
+      (f) => `
+    <div class="detail-panel">
+      <div class="moment-head">
+        <span class="moment-author">${f.name}</span>
+        <span class="moment-time">${f.size} · ${f.date}</span>
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);line-height:1.5;">${f.preview}</div>
+    </div>`
+    )
+    .join("");
+
+  // 相机
+  document.getElementById("camera-filter-btn").addEventListener("click", () => {
+    state.cameraFilterIndex = (state.cameraFilterIndex + 1) % cameraFilters.length;
+    const f = cameraFilters[state.cameraFilterIndex];
+    document.getElementById("camera-filter-label").textContent = `滤镜：${f.name}`;
+    document.getElementById("camera-viewfinder").style.background = f.bg;
+  });
+
+  document.getElementById("camera-shutter-btn").addEventListener("click", () => {
+    const vf = document.getElementById("camera-viewfinder");
+    vf.style.opacity = "0.25";
+    setTimeout(() => {
+      vf.style.opacity = "1";
+    }, 120);
+
+    const f = cameraFilters[state.cameraFilterIndex];
+    const newId = `p${galleryData.length + 1}`;
+    const code = `IMG_04${20 + galleryData.length}`;
+    galleryData.unshift({
+      id: newId,
+      code,
+      title: `新拍摄 · ${f.name}`,
+      encrypted: false,
+      gradient: f.bg,
+      date: "刚刚",
+      device: "Elowen Mono 35mm",
+      desc: "按下快门瞬间截取的一帧安静黑白光线，已同步存入相册。"
+    });
+    renderGallery();
+    document.getElementById("camera-filter-label").textContent = `已保存 ${code} 至相册`;
+  });
+
+  /* -------------------- 13. 设置 / 健康 / 学习 / 家园 / 小游戏 -------------------- */
+  function renderSettings() {
+    const body = document.getElementById("settings-body");
+    body.innerHTML = `
+      <div class="section-title">设备信息</div>
+      <div class="detail-panel" style="margin-bottom:12px;">
+        <div class="detail-row"><span class="detail-key">设备名称</span><span class="detail-val">Elowen · 缓慢生长的小机</span></div>
+        <div class="detail-row"><span class="detail-key">外观主题</span><span class="detail-val">极简黑白 · 微暗黑模式</span></div>
+        <div class="detail-row"><span class="detail-key">当前电量</span><span class="detail-val">${state.battery}%（充放电平稳）</span></div>
+        <div class="detail-row"><span class="detail-key">存储空间</span><span class="detail-val">14.2 GB / 64 GB</span></div>
+      </div>
+
+      <div class="section-title">今日 App 使用时长</div>
+      <div class="detail-panel" style="margin-bottom:12px;">
+        <div class="detail-row"><span class="detail-key">备忘录</span><span class="detail-val">54 分钟</span></div>
+        <div class="detail-row"><span class="detail-key">社交聊天</span><span class="detail-val">38 分钟</span></div>
+        <div class="detail-row"><span class="detail-key">音乐（白噪音）</span><span class="detail-val">1 小时 12 分钟</span></div>
+        <div class="detail-row"><span class="detail-key">相册暗房</span><span class="detail-val">21 分钟</span></div>
+      </div>
+
+      <div class="section-title">Elowen 角色人设开关</div>
+      <div class="list-group">
+        ${renderSettingToggle("silentGrowth", "缓慢生长节律", "开启后对话与备忘录随夜色自然累加")}
+        ${renderSettingToggle("nightCurtain", "十点后柔暗护眼", "自动调低强白对比，保留银灰轮廓")}
+        ${renderSettingToggle("whisperLog", "隐秘碎念存档", "将零散短句自动折入备忘录草稿")}
+        ${renderSettingToggle("lowBatteryGuard", "低功耗静默待机", "电量低于 20% 时屏蔽无关弹窗")}
+      </div>
+    `;
+  }
+
+  function renderSettingToggle(key, title, desc) {
+    const isOn = state.settings[key];
+    return `
+      <button class="list-card" data-setting-key="${key}" type="button">
+        <span class="card-main">
+          <div class="card-title">${title}</div>
+          <div class="card-sub">${desc}</div>
+        </span>
+        <span class="toggle-switch ${isOn ? "on" : ""}"></span>
+      </button>`;
+  }
+
+  document.getElementById("settings-body").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-setting-key]");
+    if (!btn) return;
+    const key = btn.getAttribute("data-setting-key");
+    state.settings[key] = !state.settings[key];
+    renderSettings();
+  });
+
+  function renderHealth() {
+    document.getElementById("health-body").innerHTML = `
+      <div class="detail-panel" style="margin-bottom:12px;">
+        <div class="detail-row"><span class="detail-key">静息心率</span><span class="detail-val">62 bpm · 平缓</span></div>
+        <div class="detail-row"><span class="detail-key">昨晚睡眠</span><span class="detail-val">6小时 48分（深睡 2小时10分）</span></div>
+        <div class="detail-row"><span class="detail-key">今日步行</span><span class="detail-val">4,280 步 · 夜间散步为主</span></div>
+        <div class="detail-row"><span class="detail-key">水分摄入</span><span class="detail-val">5 杯温水 · 偏少，建议再饮半杯</span></div>
+      </div>
+      <div class="note-article">身体观察：\n夜晚降温较快，指尖容易偏凉。保持室内微暖，睡前少看高对比屏幕。</div>
+    `;
+  }
+
+  function renderStudy() {
+    document.getElementById("study-body").innerHTML = `
+      <div class="detail-panel" style="margin-bottom:12px;">
+        <div class="detail-row"><span class="detail-key">正在阅读</span><span class="detail-val">《阴翳礼赞》（读至 68%）</span></div>
+        <div class="detail-row"><span class="detail-key">今日摘抄</span><span class="detail-val">2 段 · 已同步至文件</span></div>
+        <div class="detail-row"><span class="detail-key">夜间专注</span><span class="detail-val">35 分钟（无打断）</span></div>
+      </div>
+      <div class="note-article">摘录卡片：\n“美不存在于物体之中，而存在于物与物产生的阴翳的波纹和明暗之中。”</div>
+    `;
+  }
+
+  function renderHomeTasks() {
+    const box = document.getElementById("homeapp-tasks");
+    box.innerHTML = homeTasksData
+      .map(
+        (t) => `
+      <button class="list-card" data-task-id="${t.id}" type="button">
+        <span class="card-main">
+          <div class="card-title" style="${t.done ? "text-decoration:line-through;color:var(--text-muted);" : ""}">${t.title}</div>
+        </span>
+        <span class="card-meta">${t.done ? "已完成" : "待完成"}</span>
+      </button>`
+      )
+      .join("");
+  }
+  document.getElementById("homeapp-tasks").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-task-id]");
+    if (!btn) return;
+    const t = homeTasksData.find((item) => item.id === btn.getAttribute("data-task-id"));
+    if (t) {
+      t.done = !t.done;
+      renderHomeTasks();
+    }
+  });
+
+  // 小游戏：内置迷你黑白数字翻牌（可直接在页内游玩）+ 扩展入口
+  let cardValues = ["I", "I", "II", "II", "III", "III"];
+  let flippedIndices = [];
+  let matchedIndices = [];
+
+  function renderGames() {
+    const listEl = document.getElementById("games-list");
+    listEl.innerHTML = `
+      <div class="detail-panel" style="margin-bottom:10px;">
+        <div class="moment-head">
+          <span class="moment-author">黑白静默翻牌 · 迷你版</span>
+          <button class="pill-btn" id="game-reset-btn" type="button">重洗牌面</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px;" id="mini-card-grid">
+          ${cardValues
+            .map((val, idx) => {
+              const show = flippedIndices.includes(idx) || matchedIndices.includes(idx);
+              return `<button class="dial-display" data-card-idx="${idx}" type="button" style="margin:0;padding:16px 0;${show ? "border-color:#fff;background:#1f1f23;" : "color:var(--text-muted);"}">${show ? val : "·"}</button>`;
+            })
+            .join("")}
+        </div>
+      </div>
+      <button class="list-card" data-placeholder="if-branch" type="button">
+        <span class="card-main"><div class="card-title">五子棋 · 对弈棋盘</div><div class="card-sub">预留双人及 AI 黑白棋局扩展入口</div></span>
+        <span class="card-meta">扩展</span>
+      </button>
+      <button class="list-card" data-placeholder="dream-dungeon" type="button">
+        <span class="card-main"><div class="card-title">梦境文字副本</div><div class="card-sub">凌晨三点的碎片收集冒险</div></span>
+        <span class="card-meta">扩展</span>
+      </button>
+    `;
+  }
+
+  document.getElementById("games-list").addEventListener("click", (e) => {
+    if (e.target.id === "game-reset-btn") {
+      cardValues = cardValues.sort(() => Math.random() - 0.5);
+      flippedIndices = [];
+      matchedIndices = [];
+      renderGames();
+      return;
+    }
+    const cardBtn = e.target.closest("[data-card-idx]");
+    if (!cardBtn) return;
+    const idx = Number(cardBtn.getAttribute("data-card-idx"));
+    if (flippedIndices.includes(idx) || matchedIndices.includes(idx) || flippedIndices.length >= 2) return;
+
+    flippedIndices.push(idx);
+    renderGames();
+
+    if (flippedIndices.length === 2) {
+      const [a, b] = flippedIndices;
+      if (cardValues[a] === cardValues[b]) {
+        matchedIndices.push(a, b);
+        flippedIndices = [];
+        renderGames();
+      } else {
+        setTimeout(() => {
+          flippedIndices = [];
+          renderGames();
+        }, 650);
+      }
+    }
+  });
+
+  /* -------------------- 14. 工具函数与初始化 -------------------- */
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  renderChatList();
+  renderMoments();
+  renderShop();
+  renderBank();
+  renderNotes();
+  renderGallery();
+  renderCalendar();
+  renderMusic();
+  renderAlarms();
+  renderHomeTasks();
+  renderGames();
+  updateFloatingNav();
+})();
