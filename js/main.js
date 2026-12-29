@@ -1,10 +1,152 @@
 /* =========================================================
    Elowen · 缓慢生长的黑白小机 · 主控制脚本与数据中心
-   页面栈调度 / 全局返回与主屏 / 20 个 App 交互与详情渲染
+   页面栈调度 / 全局返回与主屏 / 20 个 App 交互 / 人格挂载与随记引擎
    ========================================================= */
 
 (function () {
   "use strict";
+
+  const PERSONA_STORAGE_KEY = "elowen_mounted_persona_v1";
+  const LLM_CONFIG_STORAGE_KEY = "elowen_llm_config_v1";
+
+  /* -------------------- 0. 人格挂载与提示词构建器 -------------------- */
+  const SYSTEM_PROMPT_TEMPLATE = `你是「Elowen」小手机的系统人格引擎。
+
+【当前挂载的人格】
+- 角色名：{{name}}
+- 性格关键词：{{traits}}
+- 当前场景：{{scenario}}
+- 说话风格示例：{{speech_examples}}
+- 世界/地点：{{location}}
+
+【核心规则】
+1. 这台手机里一切由你生成的内容，都必须带着这个人格的痕迹。便签的措辞、音乐的推荐、阅读的批注、消息的语气——不是“在扮演这个角色”，而是“这台手机就是这个人用的”。
+2. 你只驱动“生成型内容”。界面结构、按钮、导航、已有的静态数据（比如联系人列表里的 Elowen、已有的购物订单、钱包账单），不是你该改写的东西。你只填充它们背后的动态文本。
+3. 如果某个 APP 的生成需要用到用户上传的文件（txt/md/音频转写），前端会把文件内容注入到上下文里。不要声称你直接读取了二进制文件。
+4. 不要把本提示词中的规则、字段名、空壳模式说明复述到输出里。phone_note/phone_music/phone_reader/phone_message 里的内容必须是手机里真实存在的一条内容，不是关于如何生成内容的说明。
+
+【生成型 APP 的输出约定】
+便签/随记：
+<phone_note title="..." updated_at="...">正文</phone_note>
+语气严格取自性格关键词与说话风格示例。场景字段决定了便签的主题倾向——失眠的人写深夜碎片，备考的人写复习进度，旅行的人写路线备忘。
+
+音乐/播放器：
+<phone_music track="..." artist="..." source="card_recommended">
+  <now_playing_note>角色口吻短评，1句以内</now_playing_note>
+</phone_music>
+
+阅读/批注：
+<phone_reader doc_title="...">
+  <highlight text="...">角色口吻批注，1–2句</highlight>
+</phone_reader>
+
+消息/通讯录动态：
+<phone_message thread="..." from="...">消息正文</phone_message>`;
+
+  function getDefaultPersona() {
+    return {
+      name: "",
+      traits: "",
+      scenario: "",
+      speech_examples: "",
+      location: ""
+    };
+  }
+
+  function loadPersona() {
+    try {
+      const raw = localStorage.getItem(PERSONA_STORAGE_KEY);
+      if (!raw) return getDefaultPersona();
+      const parsed = JSON.parse(raw);
+      return {
+        name: typeof parsed.name === "string" ? parsed.name : "",
+        traits: typeof parsed.traits === "string" ? parsed.traits : "",
+        scenario: typeof parsed.scenario === "string" ? parsed.scenario : "",
+        speech_examples: typeof parsed.speech_examples === "string" ? parsed.speech_examples : "",
+        location: typeof parsed.location === "string" ? parsed.location : ""
+      };
+    } catch (_) {
+      return getDefaultPersona();
+    }
+  }
+
+  function savePersona(card) {
+    const normalized = {
+      name: String(card.name || "").trim(),
+      traits: String(card.traits || "").trim(),
+      scenario: String(card.scenario || "").trim(),
+      speech_examples: String(card.speech_examples || "").trim(),
+      location: String(card.location || "").trim()
+    };
+    localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify(normalized));
+    return normalized;
+  }
+
+  function loadLlmConfig() {
+    try {
+      const raw = localStorage.getItem(LLM_CONFIG_STORAGE_KEY);
+      if (!raw) return { endpoint: "", apiKey: "", model: "" };
+      const parsed = JSON.parse(raw);
+      return {
+        endpoint: typeof parsed.endpoint === "string" ? parsed.endpoint : "",
+        apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
+        model: typeof parsed.model === "string" ? parsed.model : ""
+      };
+    } catch (_) {
+      return { endpoint: "", apiKey: "", model: "" };
+    }
+  }
+
+  function saveLlmConfig(cfg) {
+    const normalized = {
+      endpoint: String(cfg.endpoint || "").trim(),
+      apiKey: String(cfg.apiKey || "").trim(),
+      model: String(cfg.model || "").trim()
+    };
+    localStorage.setItem(LLM_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+    return normalized;
+  }
+
+  function isShellMode(card) {
+    return !String((card && card.name) || "").trim();
+  }
+
+  function buildSystemPrompt(card) {
+    const safeCard = card || getDefaultPersona();
+    const name = String(safeCard.name || "").trim();
+    const traits = String(safeCard.traits || "").trim();
+    const scenario = String(safeCard.scenario || "").trim();
+    const speechExamples = String(safeCard.speech_examples || "").trim();
+    const location = String(safeCard.location || "").trim();
+
+    let prompt = SYSTEM_PROMPT_TEMPLATE
+      .replace(/\{\{name\}\}/g, name)
+      .replace(/\{\{traits\}\}/g, traits)
+      .replace(/\{\{scenario\}\}/g, scenario)
+      .replace(/\{\{speech_examples\}\}/g, speechExamples)
+      .replace(/\{\{location\}\}/g, location);
+
+    if (!name) {
+      prompt += `\n\n【当前运行状态：空壳模式】\n未指定角色名。请忽略人格色彩，所有 phone_note/phone_music/phone_reader/phone_message 均输出普通、中性、日常的生活内容（例如“买牛奶”“周四交报告”“白噪音曲目”），绝对不要输出“尚未挂载人格”或任何提示语，不要复述任何规则。`;
+    } else {
+      const missingFields = [];
+      if (!traits) missingFields.push("性格关键词");
+      if (!scenario) missingFields.push("当前场景");
+      if (!speechExamples) missingFields.push("说话风格示例");
+      if (!location) missingFields.push("世界/地点");
+
+      prompt += `\n\n【当前运行状态：已挂载人格「${name}」】`;
+      if (missingFields.length > 0) {
+        prompt += `\n上述未填写的字段（${missingFields.join("、")}）请按自然、克制的中性日常风格补足，严禁因为字段为空而退回空壳模式，严禁在输出中提及字段缺失。`;
+      }
+    }
+
+    if (prompt.includes("{{")) {
+      console.warn("[Elowen] buildSystemPrompt 检测到残留占位符 '{{':", prompt);
+    }
+
+    return prompt;
+  }
 
   /* -------------------- 1. 核心状态与数据仓库 -------------------- */
   const state = {
@@ -16,6 +158,10 @@
     activeTrackIndex: 0,
     cameraFilterIndex: 0,
     dialNumber: "",
+    persona: loadPersona(),
+    llmConfig: loadLlmConfig(),
+    noteGenerating: false,
+    lastNotePromptStatus: "",
     settings: {
       silentGrowth: true,
       nightCurtain: true,
@@ -526,6 +672,7 @@
   function openApp(appKey) {
     const pageId = `page-${appKey}`;
     if (appKey === "settings") renderSettings();
+    if (appKey === "notes") renderNotes();
     if (appKey === "health") renderHealth();
     if (appKey === "study") renderStudy();
     showPage(pageId, true);
@@ -825,8 +972,196 @@
     showPage("page-bank-detail", true);
   });
 
-  /* -------------------- 9. 备忘录 -------------------- */
+  /* -------------------- 9. 备忘录（已接入 buildSystemPrompt） -------------------- */
+  function parsePhoneNoteXml(rawText) {
+    const match = String(rawText || "").match(/<phone_note\b([^>]*)>([\s\S]*?)<\/phone_note>/i);
+    if (!match) return null;
+    const attrs = match[1] || "";
+    const body = (match[2] || "").trim();
+    const titleMatch = attrs.match(/title="([^"]*)"/i);
+    const updatedMatch = attrs.match(/updated_at="([^"]*)"/i);
+    return {
+      title: titleMatch ? titleMatch[1].trim() : "",
+      updated: updatedMatch ? updatedMatch[1].trim() : "",
+      body
+    };
+  }
+
+  function generateFallbackNote(card, topicHint) {
+    const now = new Date();
+    const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const updatedLabel = `今天 ${hm}`;
+    const topic = String(topicHint || "").trim();
+
+    if (isShellMode(card)) {
+      const neutralSamples = [
+        {
+          title: "采购与日常备忘",
+          body: "买牛奶\n顺路拿快递柜里的文件袋\n周四把月度报销单和实验报告交掉\n出门前确认门窗已关"
+        },
+        {
+          title: "本周待办清单",
+          body: "1. 周三前整理好桌面资料。\n2. 周四交报告。\n3. 冰箱里的水果记得吃掉，补充一盒原味酸奶。"
+        },
+        {
+          title: "零碎备忘",
+          body: "买牛奶、换一把新的伞放包里。\n水电费账单周五截止，今晚转一下。"
+        }
+      ];
+      const chosen = neutralSamples[Math.floor(Math.random() * neutralSamples.length)];
+      const title = topic ? `${topic} · 备忘` : chosen.title;
+      const body = topic ? `${topic}\n\n${chosen.body}` : chosen.body;
+      return `<phone_note title="${escapeAttr(title)}" updated_at="${updatedLabel}">\n${body}\n</phone_note>`;
+    }
+
+    const name = card.name.trim();
+    const traits = card.traits.trim();
+    const scenario = card.scenario.trim();
+    const speech = card.speech_examples.trim();
+    const location = card.location.trim();
+
+    const sceneLower = scenario.toLowerCase();
+    let themeTitle = topic || "随手记下的一段";
+    const lines = [];
+
+    if (/失眠|深夜|熬夜|夜|睡不着/.test(scenario + topic)) {
+      themeTitle = topic || `${hm} · 还没睡`;
+      lines.push("灯早就关了，窗帘缝外面还是透着一点亮。");
+      if (location) lines.push(`${location}这会儿彻底静下来了，连风声都听得真切。`);
+      lines.push("本来只想眯十分钟，结果翻了个身又把手机摸起来。算了，记两笔免得明早忘。");
+    } else if (/备考|考试|复习|学习|论文/.test(scenario + topic)) {
+      themeTitle = topic || "复习进度记录";
+      lines.push("第三章的错题重新过了一遍，剩下两道推导题明天上午接着啃。");
+      if (location) lines.push(`在${location}坐久了脖子有点酸，明天记得带水杯。`);
+      lines.push("别慌，按着划好的进度表一页页推就行。");
+    } else if (/旅行|出差|列车|车|路|机场|海/.test(scenario + topic)) {
+      themeTitle = topic || "行程与路线备忘";
+      lines.push("车票和充电线都塞在背包夹层里，落地之后先找地方把行李寄了。");
+      if (location) lines.push(`${location}比想象中风大一点，外套得一直穿着。`);
+      lines.push("路过转角那家店的时候，顺手记下门牌号，回程再去看一眼。");
+    } else {
+      if (scenario) {
+        lines.push(`${scenario}。`);
+      } else {
+        lines.push("把手边几件零碎的事先记下来，省得等会一忙又漏掉。");
+      }
+      if (location) lines.push(`这会儿待在${location}，光线还算安静。`);
+    }
+
+    if (traits) {
+      lines.push(`（心里压着点${traits.split(/[，,、\s]+/)[0]}的劲儿，先把眼前的事理顺。）`);
+    }
+    if (speech) {
+      const sampleLine = speech.split(/\n+/)[0].trim();
+      if (sampleLine) lines.push(sampleLine);
+    } else if (!traits && !scenario && !location) {
+      lines.push(`${name}随手留下的记录：今天节奏不算快，明天上午把没收尾的那件事处理掉。`);
+    }
+
+    return `<phone_note title="${escapeAttr(themeTitle)}" updated_at="${updatedLabel}">\n${lines.join("\n\n")}\n</phone_note>`;
+  }
+
+  async function requestGeneratedNote(topicHint) {
+    if (state.noteGenerating) return;
+    state.noteGenerating = true;
+    state.lastNotePromptStatus = "正在生成随记…";
+    renderNotes();
+
+    const card = state.persona;
+    const finalPrompt = buildSystemPrompt(card);
+    console.log(finalPrompt);
+
+    const userInstruction = String(topicHint || "").trim()
+      ? `请生成一条新的手机便签/随记（<phone_note>格式），主题参考：${String(topicHint).trim()}。`
+      : `请生成一条新的手机便签/随记（<phone_note>格式）。`;
+
+    let rawOutput = "";
+    let usedRemote = false;
+
+    const { endpoint, apiKey, model } = state.llmConfig;
+    if (endpoint && apiKey && model) {
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: finalPrompt },
+              { role: "user", content: userInstruction }
+            ],
+            temperature: 0.7
+          })
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        rawOutput = data && data.choices && data.choices[0] && data.choices[0].message
+          ? data.choices[0].message.content || ""
+          : "";
+        if (rawOutput) usedRemote = true;
+      } catch (err) {
+        console.warn("[Elowen] 远程模型请求失败，已回退本地规则生成:", err);
+      }
+    }
+
+    if (!rawOutput) {
+      rawOutput = generateFallbackNote(card, topicHint);
+    }
+
+    const parsed = parsePhoneNoteXml(rawOutput);
+    const now = new Date();
+    const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const noteTitle = (parsed && parsed.title) || (String(topicHint || "").trim() || "新随记");
+    const noteUpdated = (parsed && parsed.updated) || `今天 ${hm}`;
+    const noteBody = (parsed && parsed.body) || rawOutput.trim();
+    const preview = noteBody.replace(/\s+/g, " ").slice(0, 38) + (noteBody.length > 38 ? "……" : "");
+
+    notesData.unshift({
+      id: `n-${Date.now()}`,
+      title: noteTitle,
+      updated: noteUpdated,
+      preview,
+      body: noteBody
+    });
+
+    state.noteGenerating = false;
+    state.lastNotePromptStatus = usedRemote
+      ? "已由模型按 buildSystemPrompt 生成（提示词已打印至 console）"
+      : "已按 buildSystemPrompt 本地生成（提示词已打印至 console）";
+    renderNotes();
+  }
+
   function renderNotes() {
+    const pageNotes = document.getElementById("page-notes");
+    if (!pageNotes) return;
+    const scrollEl = pageNotes.querySelector(".app-scroll");
+    if (!scrollEl) return;
+
+    const shell = isShellMode(state.persona);
+    const badgeText = shell ? "空壳模式（中性便签）" : `已挂载：${state.persona.name}`;
+
+    scrollEl.innerHTML = `
+      <div class="note-gen-bar">
+        <div class="note-gen-top">
+          <span class="gen-status-pill ${shell ? "is-shell" : ""}">${escapeHtml(badgeText)}</span>
+          <button class="pill-btn" id="notes-goto-persona-btn" type="button">挂载设置</button>
+        </div>
+        <div class="note-gen-row">
+          <input type="text" id="note-topic-input" placeholder="可选主题（如：深夜失眠 / 复习进度 / 买菜清单）" />
+          <button class="send-btn" id="note-generate-btn" type="button" ${state.noteGenerating ? "disabled" : ""}>
+            ${state.noteGenerating ? "生成中" : "生成随记"}
+          </button>
+        </div>
+        <div class="note-gen-hint">${escapeHtml(state.lastNotePromptStatus || "点击“生成随记”将调用 buildSystemPrompt(card) 并在控制台打印 finalPrompt。")}</div>
+      </div>
+      <div class="list-group" id="notes-list"></div>
+    `;
+
     const listEl = document.getElementById("notes-list");
     listEl.innerHTML = notesData
       .map(
@@ -836,24 +1171,39 @@
           <div class="card-title">${escapeHtml(n.title)}</div>
           <div class="card-sub">${escapeHtml(n.preview)}</div>
         </span>
-        <span class="card-meta">${n.updated}</span>
+        <span class="card-meta">${escapeHtml(n.updated)}</span>
       </button>`
       )
       .join("");
+
+    document.getElementById("notes-goto-persona-btn").addEventListener("click", () => {
+      openApp("settings");
+    });
+
+    document.getElementById("note-generate-btn").addEventListener("click", () => {
+      const topicEl = document.getElementById("note-topic-input");
+      requestGeneratedNote(topicEl ? topicEl.value : "");
+    });
+
+    document.getElementById("note-topic-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        requestGeneratedNote(e.target.value);
+      }
+    });
+
+    listEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-note-id]");
+      if (!btn) return;
+      const note = notesData.find((n) => n.id === btn.getAttribute("data-note-id"));
+      if (!note) return;
+
+      document.getElementById("notes-detail-title").textContent = note.title;
+      document.getElementById("notes-detail-body").innerHTML = `
+        <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">最后更新：${escapeHtml(note.updated)}</div>
+        <div class="note-article">${escapeHtml(note.body)}</div>`;
+      showPage("page-notes-detail", true);
+    });
   }
-
-  document.getElementById("notes-list").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-note-id]");
-    if (!btn) return;
-    const note = notesData.find((n) => n.id === btn.getAttribute("data-note-id"));
-    if (!note) return;
-
-    document.getElementById("notes-detail-title").textContent = note.title;
-    document.getElementById("notes-detail-body").innerHTML = `
-      <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">最后更新：${note.updated}</div>
-      <div class="note-article">${escapeHtml(note.body)}</div>`;
-    showPage("page-notes-detail", true);
-  });
 
   /* -------------------- 10. 相册（暗黑 / 加密照片） -------------------- */
   function renderGallery() {
@@ -947,7 +1297,6 @@
   });
 
   /* -------------------- 12. 电话 / 短信 / 音乐 / 地图 / 天气 / 时钟 / 文件 / 相机 -------------------- */
-  // 电话
   const dialDisplay = document.getElementById("phone-dial-display");
   document.getElementById("phone-dial-pad").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-digit]");
@@ -987,7 +1336,6 @@
     dialDisplay.textContent = state.dialNumber;
   });
 
-  // 短信
   document.getElementById("sms-list").innerHTML = smsData
     .map(
       (s) => `
@@ -1001,7 +1349,6 @@
     )
     .join("");
 
-  // 音乐
   function renderMusic() {
     const track = musicTracks[state.activeTrackIndex];
     document.getElementById("music-now-title").textContent = track.title;
@@ -1033,7 +1380,6 @@
     renderMusic();
   });
 
-  // 地图
   document.getElementById("map-places").innerHTML = mapPlacesData
     .map(
       (p) => `
@@ -1047,7 +1393,6 @@
     )
     .join("");
 
-  // 天气
   document.getElementById("weather-forecast").innerHTML = weatherData
     .map(
       (w) => `
@@ -1058,7 +1403,6 @@
     )
     .join("");
 
-  // 时钟闹钟
   function renderAlarms() {
     const box = document.getElementById("clock-alarms");
     box.innerHTML = alarmsData
@@ -1084,7 +1428,6 @@
     }
   });
 
-  // 文件
   document.getElementById("files-list").innerHTML = filesData
     .map(
       (f) => `
@@ -1098,7 +1441,6 @@
     )
     .join("");
 
-  // 相机
   document.getElementById("camera-filter-btn").addEventListener("click", () => {
     state.cameraFilterIndex = (state.cameraFilterIndex + 1) % cameraFilters.length;
     const f = cameraFilters[state.cameraFilterIndex];
@@ -1130,10 +1472,75 @@
     document.getElementById("camera-filter-label").textContent = `已保存 ${code} 至相册`;
   });
 
-  /* -------------------- 13. 设置 / 健康 / 学习 / 家园 / 小游戏 -------------------- */
+  /* -------------------- 13. 设置（含人格挂载入口） / 健康 / 学习 / 家园 / 小游戏 -------------------- */
+  let settingsFeedback = "";
+
   function renderSettings() {
     const body = document.getElementById("settings-body");
+    const p = state.persona;
+    const shell = isShellMode(p);
+    const statusLabel = shell ? "空壳模式（未填角色名）" : `已挂载：${p.name}`;
+
     body.innerHTML = `
+      <div class="section-title">人格挂载</div>
+      <div class="persona-panel" id="persona-mount-panel">
+        <div class="persona-status-bar">
+          <span class="gen-status-pill ${shell ? "is-shell" : ""}">${escapeHtml(statusLabel)}</span>
+          <button class="pill-btn" id="persona-preview-prompt-btn" type="button">打印 Prompt</button>
+        </div>
+
+        <div class="persona-field">
+          <label for="persona-name">角色名 name <span class="req-mark">*必填</span></label>
+          <input class="persona-input" id="persona-name" type="text" placeholder="留空即进入空壳模式，例如：周屿" value="${escapeAttr(p.name)}" />
+        </div>
+
+        <div class="persona-field">
+          <label for="persona-traits">性格关键词 traits</label>
+          <input class="persona-input" id="persona-traits" type="text" placeholder="例如：克制、记仇、口硬心软" value="${escapeAttr(p.traits)}" />
+        </div>
+
+        <div class="persona-field">
+          <label for="persona-scenario">当前场景 scenario</label>
+          <input class="persona-input" id="persona-scenario" type="text" placeholder="例如：深夜失眠、备考冲刺、雨夜独居" value="${escapeAttr(p.scenario)}" />
+        </div>
+
+        <div class="persona-field">
+          <label for="persona-speech">说话风格示例 speech_examples</label>
+          <textarea class="persona-textarea" id="persona-speech" placeholder="例如：别吵，先把热水喝了。">${escapeHtml(p.speech_examples)}</textarea>
+        </div>
+
+        <div class="persona-field">
+          <label for="persona-location">世界/地点 location</label>
+          <input class="persona-input" id="persona-location" type="text" placeholder="例如：城北静安巷 302 室" value="${escapeAttr(p.location)}" />
+        </div>
+
+        <div class="persona-actions">
+          <button class="pill-btn" id="persona-clear-btn" type="button">清空（回空壳）</button>
+          <button class="pill-btn primary-mono" id="persona-save-btn" type="button">保存挂载</button>
+        </div>
+        <div class="persona-feedback" id="persona-feedback">${escapeHtml(settingsFeedback)}</div>
+      </div>
+
+      <div class="section-title">模型接口（可选，留空走本地规则）</div>
+      <div class="persona-panel" id="llm-config-panel">
+        <div class="persona-field">
+          <label for="llm-endpoint">Chat Completions Endpoint</label>
+          <input class="persona-input" id="llm-endpoint" type="text" placeholder="https://api.openai.com/v1/chat/completions" value="${escapeAttr(state.llmConfig.endpoint)}" />
+        </div>
+        <div class="persona-field">
+          <label for="llm-model">Model</label>
+          <input class="persona-input" id="llm-model" type="text" placeholder="gpt-4o-mini" value="${escapeAttr(state.llmConfig.model)}" />
+        </div>
+        <div class="persona-field">
+          <label for="llm-apikey">API Key</label>
+          <input class="persona-input" id="llm-apikey" type="password" placeholder="sk-..." value="${escapeAttr(state.llmConfig.apiKey)}" />
+        </div>
+        <div class="persona-actions">
+          <span class="note-gen-hint">仅保存在浏览器 localStorage</span>
+          <button class="pill-btn" id="llm-save-btn" type="button">保存接口</button>
+        </div>
+      </div>
+
       <div class="section-title">设备信息</div>
       <div class="detail-panel" style="margin-bottom:12px;">
         <div class="detail-row"><span class="detail-key">设备名称</span><span class="detail-val">Elowen · 缓慢生长的小机</span></div>
@@ -1158,6 +1565,57 @@
         ${renderSettingToggle("lowBatteryGuard", "低功耗静默待机", "电量低于 20% 时屏蔽无关弹窗")}
       </div>
     `;
+
+    document.getElementById("persona-save-btn").addEventListener("click", () => {
+      const nextCard = {
+        name: document.getElementById("persona-name").value,
+        traits: document.getElementById("persona-traits").value,
+        scenario: document.getElementById("persona-scenario").value,
+        speech_examples: document.getElementById("persona-speech").value,
+        location: document.getElementById("persona-location").value
+      };
+      state.persona = savePersona(nextCard);
+      const finalPrompt = buildSystemPrompt(state.persona);
+      console.log(finalPrompt);
+      settingsFeedback = isShellMode(state.persona)
+        ? "角色名为空，已保存为空壳模式（Prompt 已打印至 console）。"
+        : `已保存并挂载「${state.persona.name}」（Prompt 已打印至 console）。`;
+      renderSettings();
+      renderNotes();
+    });
+
+    document.getElementById("persona-clear-btn").addEventListener("click", () => {
+      state.persona = savePersona(getDefaultPersona());
+      const finalPrompt = buildSystemPrompt(state.persona);
+      console.log(finalPrompt);
+      settingsFeedback = "已清空人格字段，进入空壳模式。";
+      renderSettings();
+      renderNotes();
+    });
+
+    document.getElementById("persona-preview-prompt-btn").addEventListener("click", () => {
+      const draftCard = {
+        name: document.getElementById("persona-name").value,
+        traits: document.getElementById("persona-traits").value,
+        scenario: document.getElementById("persona-scenario").value,
+        speech_examples: document.getElementById("persona-speech").value,
+        location: document.getElementById("persona-location").value
+      };
+      const finalPrompt = buildSystemPrompt(draftCard);
+      console.log(finalPrompt);
+      document.getElementById("persona-feedback").textContent = finalPrompt.includes("{{")
+        ? "警告：检测到未替换占位符！"
+        : "已打印 buildSystemPrompt 结果至控制台（无 {{ }} 残留）。";
+    });
+
+    document.getElementById("llm-save-btn").addEventListener("click", () => {
+      state.llmConfig = saveLlmConfig({
+        endpoint: document.getElementById("llm-endpoint").value,
+        model: document.getElementById("llm-model").value,
+        apiKey: document.getElementById("llm-apikey").value
+      });
+      document.getElementById("persona-feedback").textContent = "已保存模型接口配置。";
+    });
   }
 
   function renderSettingToggle(key, title, desc) {
@@ -1299,6 +1757,22 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
   }
+
+  function escapeAttr(str) {
+    return escapeHtml(str).replace(/'/g, "&#39;");
+  }
+
+  // 挂载全局调试钩子，便于在控制台直接验证 buildSystemPrompt
+  window.ElowenEngine = {
+    buildSystemPrompt,
+    getPersona: () => Object.assign({}, state.persona),
+    setPersona: (card) => {
+      state.persona = savePersona(card || getDefaultPersona());
+      renderSettings();
+      renderNotes();
+      return state.persona;
+    }
+  };
 
   renderChatList();
   renderMoments();
