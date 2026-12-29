@@ -1,7 +1,7 @@
 /* =========================================================
    Elowen · 缓慢生长的黑白小机 · 主控制引擎 (v2.0)
    阶段A：设备级 mediaLibrary + 角色卡 world 引用/痕迹分离
-   阶段B：widgetRegistry + 分页滑动桌面 + 长按编辑/拖拽/增删
+   阶段B：widgetRegistry + 手指跟随分页桌面 + 长按编辑/拖拽/增删
    阶段C：realityBridge (Open-Meteo/Battery/Online/Notify/.ics/vCard)
    ========================================================= */
 
@@ -277,9 +277,7 @@
             charging: !!b.charging
           };
         }
-      } catch (_) {
-        // 失败返回 null，不得阻塞桌面渲染
-      }
+      } catch (_) {}
       return null;
     },
 
@@ -311,7 +309,6 @@
         return this.cachedWeather;
       }
 
-      // 默认坐标（北京），若定位授权则使用真实定位
       let lat = 39.9042;
       let lon = 116.4074;
       let cityLabel = "默认坐标";
@@ -324,9 +321,7 @@
           lat = pos.coords.latitude;
           lon = pos.coords.longitude;
           cityLabel = "当前定位";
-        } catch (_) {
-          // 定位拒绝或超时时静默回退默认坐标
-        }
+        } catch (_) {}
       }
 
       try {
@@ -379,9 +374,7 @@
             return { ok: true, source: "reality" };
           }
         }
-      } catch (_) {
-        // 浏览器限制时不阻塞
-      }
+      } catch (_) {}
       return { ok: false, source: "simulated" };
     }
   };
@@ -457,7 +450,6 @@
           docRefId: null
         }
       ],
-      // 阶段 A：world 中仅存对 mediaLibrary 的引用与痕迹
       photoAnnotations: {
         media_p1: { note: "光线从窗叶斜切下来，停了七分钟。", pinned: true },
         media_p2: { note: "便利店门外下着阵雨，玻璃上有水汽。", secretNote: "其实那天在门口站了十分钟才推门进去。" }
@@ -777,7 +769,6 @@
       ? `${v.name} 的终端保持静默，仅保留必要提示。`
       : `${v.name} 刚把桌面亮度调低了一格。`;
 
-    // 阶段 A：歌单优先绑定设备 mediaLibrary 的曲目，或角色新推荐曲目存入 mediaLibrary 并由 world 引用
     const customTrackId = `media_card_${seed}`;
     if (!mediaLibrary.tracks.some((t) => t.id === customTrackId)) {
       mediaLibrary.tracks.unshift({
@@ -957,7 +948,6 @@
         })
       : fallback.notes;
 
-    // 曲目元数据写入设备级 mediaLibrary，world 只存引用 + 痕迹
     let playlist = fallback.playlist;
     if (Array.isArray(rawPack.playlist) && rawPack.playlist.length >= 1) {
       playlist = rawPack.playlist.slice(0, 5).map((t, idx) => {
@@ -1454,75 +1444,298 @@
     modal.style.display = "flex";
   }
 
-  /* 桌面分页滑动 + 长按进编辑态 + 拖动排序 */
+  /* 桌面分页：严格“手指跟随”手势状态机（无 scroll-snap，无瞬时翻页） */
   function setupDesktopInteractions() {
     const pagerViewport = document.getElementById("desktop-pager-viewport");
     const pagerTrack = document.getElementById("desktop-pager-track");
     const dotsBox = document.getElementById("desktop-page-dots");
+    const TOTAL_PAGES = 2;
+    const MAX_PAGE_INDEX = TOTAL_PAGES - 1;
+    const PAGER_TRANSITION = "transform 0.28s cubic-bezier(0.22, 0.8, 0.25, 1)";
 
-    function setDesktopPage(pageIdx) {
-      state.desktopPage = Math.max(0, Math.min(1, pageIdx));
-      if (pagerTrack) {
-        pagerTrack.style.transform = `translateX(-${state.desktopPage * 50}%)`;
+    const gesture = {
+      active: false,
+      isHorizontalDragging: false,
+      directionLocked: false,
+      animating: false,
+      startX: 0,
+      startY: 0,
+      baseTranslateX: 0,
+      currentPageIndex: 0,
+      pageWidth: 0,
+      dx: 0,
+      lastMoveX: 0,
+      lastMoveTime: 0,
+      velocity: 0,
+      suppressClickUntil: 0,
+      longPressTimer: null,
+      animTimer: null
+    };
+
+    function getPageWidth() {
+      return pagerViewport ? pagerViewport.clientWidth || 360 : 360;
+    }
+
+    function updatePageDots(pageIdx) {
+      if (!dotsBox) return;
+      dotsBox.querySelectorAll(".page-dot").forEach((dot, idx) => {
+        dot.classList.toggle("is-active", idx === pageIdx);
+      });
+    }
+
+    function clearPagerTransition() {
+      if (gesture.animTimer) {
+        clearTimeout(gesture.animTimer);
+        gesture.animTimer = null;
       }
-      if (dotsBox) {
-        dotsBox.querySelectorAll(".page-dot").forEach((dot, idx) => {
-          dot.classList.toggle("is-active", idx === state.desktopPage);
-        });
-      }
+      pagerTrack.style.transition = "none";
+      gesture.animating = false;
+      pagerViewport.classList.remove("is-dragging-pager");
+    }
+
+    function animateToPage(targetIndex) {
+      const clamped = Math.max(0, Math.min(MAX_PAGE_INDEX, targetIndex));
+      const pageWidth = getPageWidth();
+      const targetX = -clamped * pageWidth;
+
+      state.desktopPage = clamped;
+      updatePageDots(clamped);
+
+      gesture.animating = true;
+      pagerViewport.classList.remove("is-dragging-pager");
+      pagerTrack.style.transition = PAGER_TRANSITION;
+      pagerTrack.style.transform = `translate3d(${targetX}px, 0, 0)`;
+
+      const finish = () => {
+        clearPagerTransition();
+      };
+
+      const onEnd = (ev) => {
+        if (ev.target !== pagerTrack || ev.propertyName !== "transform") return;
+        pagerTrack.removeEventListener("transitionend", onEnd);
+        finish();
+      };
+      pagerTrack.addEventListener("transitionend", onEnd);
+
+      if (gesture.animTimer) clearTimeout(gesture.animTimer);
+      gesture.animTimer = setTimeout(() => {
+        pagerTrack.removeEventListener("transitionend", onEnd);
+        finish();
+      }, 320);
+    }
+
+    function snapPageImmediate(pageIdx) {
+      const clamped = Math.max(0, Math.min(MAX_PAGE_INDEX, pageIdx));
+      const pageWidth = getPageWidth();
+      state.desktopPage = clamped;
+      updatePageDots(clamped);
+      pagerTrack.style.transition = "none";
+      pagerTrack.style.transform = `translate3d(${-clamped * pageWidth}px, 0, 0)`;
     }
 
     if (dotsBox) {
       dotsBox.addEventListener("click", (e) => {
         const dot = e.target.closest("[data-goto-page]");
         if (!dot) return;
-        setDesktopPage(Number(dot.getAttribute("data-goto-page")));
+        animateToPage(Number(dot.getAttribute("data-goto-page")));
       });
     }
 
-    // 触摸 & 鼠标左右滑动翻页 + 长按进编辑态
-    let startX = 0;
-    let startY = 0;
-    let pointerDown = false;
-    let longPressTimer = null;
+    window.addEventListener("resize", () => {
+      if (!gesture.active && !gesture.animating) {
+        snapPageImmediate(state.desktopPage);
+      }
+    });
 
-    pagerViewport.addEventListener("pointerdown", (e) => {
-      if (state.desktopEditMode && e.target.closest(".widget-card")) return;
-      startX = e.clientX;
-      startY = e.clientY;
-      pointerDown = true;
+    /* ---------- 统一手势核心（Touch 为主，同时支持鼠标拖动验证） ---------- */
+    function beginDrag(clientX, clientY, targetEl) {
+      if (state.desktopEditMode && targetEl && targetEl.closest(".widget-card")) {
+        return;
+      }
 
-      if (e.target.closest(".widget-card") && !state.desktopEditMode) {
-        clearTimeout(longPressTimer);
-        longPressTimer = setTimeout(() => {
-          state.desktopEditMode = true;
-          renderDesktopWidgets();
+      clearPagerTransition();
+
+      const pageWidth = getPageWidth();
+      gesture.active = true;
+      gesture.isHorizontalDragging = false;
+      gesture.directionLocked = false;
+      gesture.startX = clientX;
+      gesture.startY = clientY;
+      gesture.currentPageIndex = state.desktopPage;
+      gesture.pageWidth = pageWidth;
+      // 严禁读取 transform 矩阵，直接从当前页索引 * 页宽计算 baseTranslateX
+      gesture.baseTranslateX = -gesture.currentPageIndex * pageWidth;
+      gesture.dx = 0;
+      gesture.lastMoveX = clientX;
+      gesture.lastMoveTime = performance.now();
+      gesture.velocity = 0;
+
+      if (targetEl && targetEl.closest(".widget-card") && !state.desktopEditMode) {
+        clearTimeout(gesture.longPressTimer);
+        gesture.longPressTimer = setTimeout(() => {
+          if (!gesture.isHorizontalDragging) {
+            state.desktopEditMode = true;
+            gesture.active = false;
+            renderDesktopWidgets();
+          }
         }, 550);
       }
-    });
+    }
 
-    pagerViewport.addEventListener("pointermove", (e) => {
-      if (!pointerDown) return;
-      if (Math.abs(e.clientX - startX) > 12 || Math.abs(e.clientY - startY) > 12) {
-        clearTimeout(longPressTimer);
+    function moveDrag(clientX, clientY, rawEvent) {
+      if (!gesture.active) return;
+
+      const rawDx = clientX - gesture.startX;
+      const rawDy = clientY - gesture.startY;
+
+      if (Math.abs(rawDx) > 8 || Math.abs(rawDy) > 8) {
+        clearTimeout(gesture.longPressTimer);
       }
-    });
 
-    pagerViewport.addEventListener("pointerup", (e) => {
-      clearTimeout(longPressTimer);
-      if (!pointerDown) return;
-      pointerDown = false;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
-      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-        setDesktopPage(dx < 0 ? state.desktopPage + 1 : state.desktopPage - 1);
+      if (!gesture.directionLocked) {
+        if (Math.abs(rawDx) < 5 && Math.abs(rawDy) < 5) {
+          return;
+        }
+        if (Math.abs(rawDx) > Math.abs(rawDy)) {
+          gesture.directionLocked = true;
+          gesture.isHorizontalDragging = true;
+          pagerViewport.classList.add("is-dragging-pager");
+        } else {
+          // 明确纵向滚动，放弃本次横向手势
+          gesture.directionLocked = true;
+          gesture.isHorizontalDragging = false;
+          gesture.active = false;
+          return;
+        }
       }
+
+      if (!gesture.isHorizontalDragging) return;
+
+      if (rawEvent && rawEvent.cancelable) {
+        rawEvent.preventDefault();
+      }
+
+      const now = performance.now();
+      const dt = now - gesture.lastMoveTime;
+      if (dt > 0) {
+        gesture.velocity = (clientX - gesture.lastMoveX) / dt;
+        gesture.lastMoveX = clientX;
+        gesture.lastMoveTime = now;
+      }
+
+      // 边界橡皮筋阻尼：第一页右滑 / 最后一页左滑
+      let appliedDx = rawDx;
+      const atFirstRightEdge = gesture.currentPageIndex === 0 && rawDx > 0;
+      const atLastLeftEdge = gesture.currentPageIndex === MAX_PAGE_INDEX && rawDx < 0;
+      if (atFirstRightEdge || atLastLeftEdge) {
+        const maxOverscroll = gesture.pageWidth * 0.34;
+        const damped = Math.sign(rawDx) * Math.min(maxOverscroll, Math.abs(rawDx) * 0.36);
+        appliedDx = damped;
+      }
+
+      gesture.dx = appliedDx;
+      const nextTranslateX = gesture.baseTranslateX + appliedDx;
+      pagerTrack.style.transform = `translate3d(${nextTranslateX}px, 0, 0)`;
+    }
+
+    function endDrag() {
+      clearTimeout(gesture.longPressTimer);
+      if (!gesture.active) return;
+      gesture.active = false;
+
+      if (!gesture.isHorizontalDragging) {
+        pagerViewport.classList.remove("is-dragging-pager");
+        return;
+      }
+
+      gesture.suppressClickUntil = performance.now() + 260;
+
+      // 若最后一次 move 距离松手已超过 80ms，说明手指停顿后再抬起，速度视为 0
+      const idleMs = performance.now() - gesture.lastMoveTime;
+      const velocity = idleMs > 80 ? 0 : gesture.velocity;
+      const dx = gesture.dx;
+      const thresholdDist = gesture.pageWidth * 0.2;
+      const thresholdVel = 0.3; // px/ms
+
+      let targetPage = gesture.currentPageIndex;
+      const distTriggered = Math.abs(dx) > thresholdDist;
+      const velTriggered = Math.abs(velocity) > thresholdVel;
+
+      if (distTriggered || velTriggered) {
+        // 翻页方向由 dx 和 velocity 符号共同决定
+        let dir = 0;
+        if (dx !== 0 && velocity !== 0 && Math.sign(dx) === Math.sign(velocity)) {
+          dir = Math.sign(dx);
+        } else if (velTriggered) {
+          dir = Math.sign(velocity);
+        } else if (distTriggered) {
+          dir = Math.sign(dx);
+        }
+
+        if (dir < 0 && gesture.currentPageIndex < MAX_PAGE_INDEX) {
+          targetPage = gesture.currentPageIndex + 1;
+        } else if (dir > 0 && gesture.currentPageIndex > 0) {
+          targetPage = gesture.currentPageIndex - 1;
+        }
+      }
+
+      gesture.isHorizontalDragging = false;
+      gesture.directionLocked = false;
+      animateToPage(targetPage);
+    }
+
+    // Touch 事件（原生手指跟随）
+    pagerViewport.addEventListener(
+      "touchstart",
+      (e) => {
+        if (!e.touches || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        beginDrag(t.clientX, t.clientY, e.target);
+      },
+      { passive: true }
+    );
+
+    pagerViewport.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!gesture.active || !e.touches || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        moveDrag(t.clientX, t.clientY, e);
+      },
+      { passive: false }
+    );
+
+    pagerViewport.addEventListener("touchend", () => endDrag(), { passive: true });
+    pagerViewport.addEventListener("touchcancel", () => endDrag(), { passive: true });
+
+    // 桌面端鼠标调试兼容（仅在非触控鼠标按下拖动时生效）
+    let mouseDown = false;
+    pagerViewport.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      mouseDown = true;
+      beginDrag(e.clientX, e.clientY, e.target);
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!mouseDown) return;
+      moveDrag(e.clientX, e.clientY, e);
+    });
+    window.addEventListener("mouseup", () => {
+      if (!mouseDown) return;
+      mouseDown = false;
+      endDrag();
     });
 
-    pagerViewport.addEventListener("pointercancel", () => {
-      clearTimeout(longPressTimer);
-      pointerDown = false;
-    });
+    // 拖动翻页刚结束时拦截误触点击
+    pagerViewport.addEventListener(
+      "click",
+      (e) => {
+        if (performance.now() < gesture.suppressClickUntil) {
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      },
+      true
+    );
 
     document.getElementById("desktop-edit-toggle-btn").addEventListener("click", () => {
       state.desktopEditMode = !state.desktopEditMode;
@@ -1640,6 +1853,8 @@
       state.draggingWidgetIndex = null;
       renderDesktopWidgets();
     });
+
+    snapPageImmediate(state.desktopPage);
   }
 
   /* -------------------- 10. 桌面主题 & 现实状态同步 -------------------- */
@@ -1683,7 +1898,6 @@
     if (netTag) netTag.textContent = net.label;
     if (sigBars) sigBars.classList.toggle("is-offline", !net.online);
 
-    // 同步桌面上的 clock/calendar 小组件时间，不重绘正在拖拽/输入态
     if (!state.desktopEditMode) {
       document.querySelectorAll('.widget-card[data-widget-id="clock"] .widget-main-val').forEach((el) => {
         el.textContent = now.hm;
@@ -1706,7 +1920,6 @@
       if (bar) bar.style.width = `${bat.level}%`;
       if (txt) txt.textContent = `${bat.level}%${bat.charging ? "⚡" : ""}`;
     } else {
-      // 现实 Battery API 不可用时隐藏电量数值，不伪造
       if (wrap) wrap.style.display = "none";
     }
 
@@ -1873,7 +2086,7 @@
       p.style.display = "none";
       p.classList.remove("is-active");
     });
-    target.style.display = pageId === "page-home" ? "flex" : "flex";
+    target.style.display = "flex";
     target.classList.add("is-active");
     if (pushToStack && state.pageStack[state.pageStack.length - 1] !== pageId) {
       state.pageStack.push(pageId);
