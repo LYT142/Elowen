@@ -1519,7 +1519,7 @@ button {
 .placeholder-box p { font-size: 12px; line-height: 1.65; color: var(--text-secondary); margin-bottom: 14px; }
 .placeholder-meta-list { text-align: left; }
 
-/* ==================== 人格挂载与随记生成面板 ==================== */
+/* ==================== 人格挂载与四端生成面板 ==================== */
 .persona-panel {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -1629,17 +1629,25 @@ button {
   gap: 8px;
 }
 
+.gen-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .note-gen-row {
   display: flex;
   gap: 8px;
 }
 
-.note-gen-row input {
+.note-gen-row input,
+.mono-select {
   flex: 1;
   background: var(--bg-screen);
   border: 1px solid var(--border-strong);
   border-radius: 99px;
   padding: 7px 12px;
+  font-family: inherit;
   font-size: 12px;
   color: var(--text-primary);
   outline: none;
@@ -1649,6 +1657,117 @@ button {
   font-size: 11px;
   color: var(--text-muted);
   line-height: 1.45;
+}
+
+/* 文件上传与原文只读框 */
+.upload-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.upload-label-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px dashed var(--border-strong);
+  font-size: 11px;
+  color: var(--text-primary);
+  background: var(--bg-screen);
+  cursor: pointer;
+}
+.upload-label-btn:hover {
+  border-style: solid;
+  background: var(--bg-elevated);
+}
+.upload-file-input {
+  display: none;
+}
+
+.uploaded-file-card {
+  background: var(--bg-screen);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.uploaded-file-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.uploaded-file-preview {
+  max-height: 118px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  scrollbar-width: none;
+}
+.uploaded-file-preview::-webkit-scrollbar {
+  display: none;
+}
+
+/* 音乐短评卡片 */
+.now-playing-note-box {
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-screen);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  text-align: left;
+}
+.now-playing-note-tag {
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 0.06em;
+  margin-bottom: 3px;
+}
+
+/* 阅读批注卡片 */
+.reader-highlight-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 13px 14px;
+  margin-bottom: 10px;
+}
+.reader-doc-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+.reader-quote {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  padding: 8px 10px;
+  border-left: 2px solid var(--mono-white);
+  background: var(--bg-screen);
+  border-radius: 0 8px 8px 0;
+  margin-bottom: 8px;
+}
+.reader-comment {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
 }
 
 /* 开关样式（设置页） */
