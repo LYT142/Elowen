@@ -1557,6 +1557,26 @@ button {
   color: var(--text-muted);
 }
 
+.png-parse-report {
+  background: var(--bg-screen);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 9px 11px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.png-parse-report.is-error {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.png-parse-report strong {
+  display: block;
+  color: var(--text-primary);
+  margin-bottom: 2px;
+}
+
 .persona-field {
   display: flex;
   flex-direction: column;
