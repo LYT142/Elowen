@@ -1,6 +1,6 @@
 /* =========================================================
    Elowen · 缓慢生长的黑白小机 · 主控制脚本与数据中心
-   页面栈调度 / 全局返回与主屏 / 20 个 App 交互 / 统一四端人格引擎
+   页面栈调度 / 全局返回与主屏 / 20 个 App 交互 / 统一四端人格引擎 + PNG 角色卡解析
    ========================================================= */
 
 (function () {
@@ -10,7 +10,7 @@
   const LLM_CONFIG_STORAGE_KEY = "elowen_llm_config_v1";
   const MAX_UPLOAD_CHARS = 4000;
 
-  /* -------------------- 0. 统一系统人格引擎 -------------------- */
+  /* -------------------- 0. 统一系统人格引擎 & PNG 角色卡解析器 -------------------- */
   const SYSTEM_PROMPT_TEMPLATE = `你是「Elowen」小手机的系统人格引擎。
 
 【当前挂载的人格】
@@ -25,7 +25,7 @@
 2. 你只驱动“生成型内容”。界面结构、按钮、导航、已有的静态数据（比如联系人列表里的 Elowen、已有的购物订单、钱包账单），不是你该改写的东西。你只填充它们背后的动态文本。
 3. 如果某个 APP 的生成需要用到用户上传的文件（txt/md/音频转写），前端会把文件内容注入到上下文里。上传文件内容原样保留，模型只基于它生成标题、摘要、批注，不得声称直接读取了二进制文件。
 4. 当玩家从 APP A 切到 APP B 时，可选引用 A 的最近一条活动摘要，但不要每轮都引用，避免机械连贯。四个 APP 的内容必须像同一个人留下的痕迹。
-5. 不要把本提示词中的规则、字段名、空壳模式说明复述到输出里。phone_note/phone_music/phone_reader/phone_message 里的内容必须是手机里真实存在的一条内容，不是关于如何生成内容的说明。
+5. 不要把本提示词中的规则、字段名、空壳模式说明复述到输出里，也不要把角色卡原始 JSON 贴进手机内容里。phone_note/phone_music/phone_reader/phone_message 里的内容必须是手机里真实存在的一条内容，不是关于如何生成内容的说明。
 
 【生成型 APP 的输出约定】
 便签/随记：
@@ -77,11 +77,11 @@
 
   function savePersona(card) {
     const normalized = {
-      name: String(card.name || "").trim(),
-      traits: String(card.traits || "").trim(),
-      scenario: String(card.scenario || "").trim(),
-      speech_examples: String(card.speech_examples || "").trim(),
-      location: String(card.location || "").trim()
+      name: String((card && card.name) || "").trim(),
+      traits: String((card && card.traits) || "").trim(),
+      scenario: String((card && card.scenario) || "").trim(),
+      speech_examples: String((card && card.speech_examples) || "").trim(),
+      location: String((card && card.location) || "").trim()
     };
     localStorage.setItem(PERSONA_STORAGE_KEY, JSON.stringify(normalized));
     return normalized;
@@ -153,6 +153,164 @@
     return prompt;
   }
 
+  /* ---------- PNG 角色卡解析器 parseCharacterCard(file) ---------- */
+  function truncateField(text, maxLen) {
+    const clean = String(text || "").trim();
+    if (!clean) return "";
+    if (clean.length <= maxLen) return clean;
+    return `${clean.slice(0, Math.max(0, maxLen - 1))}…`;
+  }
+
+  function extractLocationFromDescription(description) {
+    const text = String(description || "");
+    if (!text) return "";
+    const patterns = [
+      /(?:世界观|世界|地点|所在地|居住地|居所|城市|位置)\s*[:：]\s*([^\n。；;！!]+)/i,
+      /(?:Location|Setting|World|Residence|City)\s*[:：]\s*([^\n.;!]+)/i,
+      /(?:居住在|生活在|位于|身处)\s*([^\n，,。；;]{2,28})/
+    ];
+    for (let i = 0; i < patterns.length; i++) {
+      const m = text.match(patterns[i]);
+      if (m && m[1]) {
+        return truncateField(m[1].trim(), 80);
+      }
+    }
+    return "";
+  }
+
+  function decodeBase64Utf8(base64Str) {
+    const cleaned = String(base64Str || "").replace(/\s+/g, "");
+    const binary = atob(cleaned);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    if (typeof TextDecoder !== "undefined") {
+      return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    }
+    // 兼容无 TextDecoder 环境
+    let pct = "";
+    for (let i = 0; i < bytes.length; i++) {
+      pct += "%" + ("00" + bytes[i].toString(16)).slice(-2);
+    }
+    return decodeURIComponent(pct);
+  }
+
+  function mapCharacterJsonToCard(rawJson) {
+    if (!rawJson || typeof rawJson !== "object") {
+      throw new Error("角色卡 JSON 结构无效");
+    }
+    const src = rawJson.data && typeof rawJson.data === "object" ? rawJson.data : rawJson;
+
+    const name = String(src.name || rawJson.name || "").trim();
+    const personality = String(src.personality || rawJson.personality || "").trim();
+    const description = String(src.description || rawJson.description || "").trim();
+    const rawTraits = [personality, description].filter(Boolean).join("\n\n");
+    const rawScenario = String(src.scenario || rawJson.scenario || "").trim();
+    const rawExamples = String(src.mes_example || rawJson.mes_example || "").trim();
+    const location = extractLocationFromDescription(description);
+
+    return {
+      name,
+      traits: truncateField(rawTraits, 2000),
+      scenario: truncateField(rawScenario, 500),
+      speech_examples: truncateField(rawExamples, 1000),
+      location
+    };
+  }
+
+  async function parseCharacterCard(file) {
+    if (!file) {
+      return { ok: false, error: "未选择任何文件。" };
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+
+      // 8 字节 PNG 签名校验: 89 50 4E 47 0D 0A 1A 0A
+      const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+      if (bytes.length < 8) {
+        return { ok: false, error: "文件过小或已损坏，无法作为 PNG 解析。" };
+      }
+      for (let i = 0; i < 8; i++) {
+        if (bytes[i] !== PNG_SIG[i]) {
+          return { ok: false, error: "文件签名不匹配，请确认上传的是有效的 PNG 文件。" };
+        }
+      }
+
+      const view = new DataView(buffer);
+      let offset = 8;
+      const foundChunks = {};
+      const chunkErrors = [];
+
+      while (offset + 12 <= bytes.length) {
+        const length = view.getUint32(offset, false);
+        const type = String.fromCharCode(
+          bytes[offset + 4],
+          bytes[offset + 5],
+          bytes[offset + 6],
+          bytes[offset + 7]
+        );
+        const dataStart = offset + 8;
+        const dataEnd = dataStart + length;
+
+        if (length > bytes.length || dataEnd + 4 > bytes.length) {
+          return { ok: false, error: `PNG 数据块（${type}）长度越界，文件可能已损坏。` };
+        }
+
+        if (type === "tEXt") {
+          let nullIdx = -1;
+          for (let p = dataStart; p < dataEnd; p++) {
+            if (bytes[p] === 0x00) {
+              nullIdx = p;
+              break;
+            }
+          }
+          if (nullIdx !== -1) {
+            let keyword = "";
+            for (let p = dataStart; p < nullIdx; p++) {
+              keyword += String.fromCharCode(bytes[p]);
+            }
+            if (keyword === "chara" || keyword === "ccv3") {
+              let b64 = "";
+              for (let p = nullIdx + 1; p < dataEnd; p++) {
+                b64 += String.fromCharCode(bytes[p]);
+              }
+              try {
+                const utf8JsonStr = decodeBase64Utf8(b64);
+                const parsedJson = JSON.parse(utf8JsonStr);
+                foundChunks[keyword] = parsedJson;
+              } catch (decodeErr) {
+                chunkErrors.push(`${keyword} 数据块解码失败：${decodeErr.message}`);
+              }
+            }
+          }
+        }
+
+        offset = dataEnd + 4; // 跳过 4 字节 CRC
+        if (type === "IEND") break;
+      }
+
+      // 若同时存在 ccv3 与 chara，优先 ccv3
+      const chosenKey = foundChunks.ccv3 ? "ccv3" : (foundChunks.chara ? "chara" : "");
+      if (!chosenKey) {
+        if (chunkErrors.length > 0) {
+          return { ok: false, error: chunkErrors.join("；") };
+        }
+        return { ok: false, error: "未找到 chara/ccv3 数据块，请确认是 SillyTavern 兼容角色卡" };
+      }
+
+      const card = mapCharacterJsonToCard(foundChunks[chosenKey]);
+      return {
+        ok: true,
+        sourceChunk: chosenKey,
+        card
+      };
+    } catch (err) {
+      return { ok: false, error: `PNG 解析异常：${err && err.message ? err.message : "未知错误"}` };
+    }
+  }
+
   /* -------------------- 1. 核心状态与数据仓库 -------------------- */
   const state = {
     pageStack: ["page-home"],
@@ -165,6 +323,7 @@
     dialNumber: "",
     persona: loadPersona(),
     llmConfig: loadLlmConfig(),
+    lastPngParseReport: null,
     currentGenApp: null,
     lastGenApp: null,
     recentActivityByApp: {
@@ -604,7 +763,6 @@
     const summary = state.recentActivityByApp[prev];
     if (!summary) return "";
     state.crossAppCounter += 1;
-    // 只在切换 APP 且存在最近一条摘要时提供可选上下文，提示模型不要每轮都机械引用
     const appNames = { notes: "便签", music: "音乐", reader: "阅读", chat: "消息" };
     return `\n\n<recent_activity from_app="${appNames[prev] || prev}">\n${summary}\n</recent_activity>\n（以上是刚切换过来的上一个 APP 的最近活动摘要，仅作可选背景，不要每轮都生硬提起。）`;
   }
@@ -659,7 +817,6 @@
   }
 
   async function callUnifiedEngine(appKey, userPrompt, fallbackBuilder) {
-    // 四个 APP 共用完全相同的 buildSystemPrompt(state.persona)
     const finalPrompt = buildSystemPrompt(state.persona);
     console.log(`[Elowen][${appKey}] finalPrompt:`, finalPrompt);
     console.log(`[Elowen][${appKey}] userPrompt:`, userPrompt);
@@ -760,19 +917,24 @@
     };
   }
 
-  /* 提取人设风格特征（本地兜底共用同一套人格线索，保持四端像同一个人） */
   function extractPersonaVoice(card) {
     const traits = String(card.traits || "").trim();
     const scenario = String(card.scenario || "").trim();
     const speech = String(card.speech_examples || "").trim();
     const location = String(card.location || "").trim();
 
-    const firstTrait = traits ? traits.split(/[，,、\s]+/).filter(Boolean)[0] : "";
-    const firstSpeech = speech ? speech.split(/\n+/).map((s) => s.trim()).filter(Boolean)[0] : "";
-    const isRational = /理性|冷静|克制|严谨|寡言|疏离|逻辑/.test(traits);
-    const isInsomnia = /失眠|深夜|熬夜|夜|睡不着/.test(scenario);
-    const isStudy = /备考|考试|复习|学习|论文/.test(scenario);
-    const isTravel = /旅行|出差|列车|车|路|机场|海/.test(scenario);
+    const firstTrait = traits ? traits.split(/[，,、\n\s]+/).filter(Boolean)[0] : "";
+    // 若 speech_examples 为 SillyTavern mes_example，提取第一句非 <START> 的示例台词
+    const speechLines = speech
+      .split(/\n+/)
+      .map((s) => s.replace(/^<START>$/i, "").replace(/^\{\{char\}\}:\s*/i, "").trim())
+      .filter((s) => s && !/^\{\{user\}\}:/i.test(s));
+    const firstSpeech = speechLines[0] ? truncateField(speechLines[0], 60) : "";
+
+    const isRational = /理性|冷静|克制|严谨|寡言|疏离|逻辑|冷漠|理性主义|rational|calm|stoic/i.test(traits);
+    const isInsomnia = /失眠|深夜|熬夜|夜|睡不着|midnight|insomnia/i.test(scenario);
+    const isStudy = /备考|考试|复习|学习|论文|study|exam/i.test(scenario);
+    const isTravel = /旅行|出差|列车|车|路|机场|海|travel|train/i.test(scenario);
 
     return {
       name: String(card.name || "").trim(),
@@ -780,7 +942,7 @@
       scenario,
       speech,
       location,
-      firstTrait,
+      firstTrait: truncateField(firstTrait, 24),
       firstSpeech,
       isRational,
       isInsomnia,
@@ -792,14 +954,12 @@
   function shouldIncludeCrossRef(appKey) {
     const prev = state.lastGenApp;
     if (!prev || prev === appKey || !state.recentActivityByApp[prev]) return null;
-    // 不是每轮都引用，约间隔一轮才轻量带出一次，避免机械连贯
     if (state.crossAppCounter % 2 === 1) {
       return { app: prev, summary: state.recentActivityByApp[prev] };
     }
     return null;
   }
 
-  /* 公共文本上传处理（FileReader + 4000 字符截断） */
   function handleTextFileUpload(file, appKey, onDone) {
     if (!file) return;
     const reader = new FileReader();
@@ -919,7 +1079,6 @@
   });
 
   function openApp(appKey) {
-    // 切换 APP 时绝对不重置 state.persona，只记录当前所在生成端
     const genAlias = appKey === "study" ? "reader" : appKey;
     if (["notes", "music", "reader", "chat"].includes(genAlias)) {
       state.currentGenApp = genAlias;
@@ -977,7 +1136,7 @@
 
     if (userMsg) {
       if (v.isRational) {
-        reply = `看到了。${v.scenario ? `这会儿还在${v.scenario}，` : ""}先把要点记着，晚点细说。`;
+        reply = `看到了。${v.scenario ? `眼下还在处理「${truncateField(v.scenario, 24)}」，` : ""}先把要点记着，晚点细说。`;
       } else if (v.isInsomnia) {
         reply = `怎么还没睡？${v.location ? `${v.location}这会儿安静得很，` : ""}刚刚翻了两页东西，正好看到你发消息。`;
       } else {
@@ -991,7 +1150,7 @@
       } else if (v.isInsomnia) {
         reply = `${v.location ? `${v.location}的灯刚熄，` : ""}睡不着的时候总觉得时间走得特别慢。`;
       } else {
-        reply = v.firstSpeech || `忙完手边那阵再歇，别硬撑。`;
+        reply = v.firstSpeech || "忙完手边那阵再歇，别硬撑。";
       }
     }
 
@@ -1353,7 +1512,6 @@
     const topic = String(topicHint || "").trim();
     const uploaded = state.uploadedFiles.notes;
 
-    // 若已上传 .txt/.md，标题与摘要严格基于上传文件内容生成，原文不篡改
     if (uploaded && uploaded.content) {
       const bullets = extractSummaryBulletsFromText(uploaded.content);
       const baseName = uploaded.name.replace(/\.(txt|md)$/i, "");
@@ -1421,7 +1579,7 @@
       if (v.location) lines.push(`${v.location}比想象中风大一点，外套得一直穿着。`);
       lines.push("路过转角那家店的时候顺手记下门牌号，回程再去看一眼。");
     } else {
-      lines.push(v.scenario ? `${v.scenario}。` : "把手边几件零碎的事先记下来，省得等会一忙又漏掉。");
+      lines.push(v.scenario ? `${truncateField(v.scenario, 120)}` : "把手边几件零碎的事先记下来，省得等会一忙又漏掉。");
       if (v.location) lines.push(`这会儿待在${v.location}，光线还算安静。`);
     }
 
@@ -1732,7 +1890,6 @@
     )
     .join("");
 
-  /* 音乐推荐生成器（不解析音频，仅保留“角色推荐曲目”生成路径） */
   function generateFallbackMusic(card, moodHint) {
     if (isShellMode(card)) {
       const neutralPool = [
@@ -1767,7 +1924,7 @@
     } else {
       track = moodHint ? `${moodHint} · Tape` : "After Midnight Tape";
       artist = "Nocturne Loom";
-      note = v.firstSpeech || `挑了一首顺耳的调子，先放着听完这一遍。`;
+      note = v.firstSpeech || "挑了一首顺耳的调子，先放着听完这一遍。";
     }
 
     return `<phone_music track="${escapeAttr(track)}" artist="${escapeAttr(artist)}" source="card_recommended">\n  <now_playing_note>${note}</now_playing_note>\n</phone_music>`;
@@ -1992,8 +2149,26 @@
     document.getElementById("camera-filter-label").textContent = `已保存 ${code} 至相册`;
   });
 
-  /* -------------------- 13. 设置（含人格挂载入口） / 健康 / 学习阅读（接入统一引擎+上传）/ 家园 / 小游戏 -------------------- */
+  /* -------------------- 13. 设置（含 PNG 角色卡导入 + 手动人格表单） / 健康 / 学习阅读 / 家园 / 小游戏 -------------------- */
   let settingsFeedback = "";
+
+  function renderPngReportHtml() {
+    const rep = state.lastPngParseReport;
+    if (!rep) return "";
+    if (!rep.ok) {
+      return `
+        <div class="png-parse-report is-error">
+          <strong>解析失败</strong>
+          <span>${escapeHtml(rep.error)}</span>
+        </div>`;
+    }
+    const c = rep.card;
+    return `
+      <div class="png-parse-report">
+        <strong>解析成功（数据块：${escapeHtml(rep.sourceChunk)}）· 角色名：${escapeHtml(c.name || "（空）")}</strong>
+        <span>字数统计：traits ${c.traits.length} 字 · scenario ${c.scenario.length} 字 · speech_examples ${c.speech_examples.length} 字 · location ${c.location.length} 字</span>
+      </div>`;
+  }
 
   function renderSettings() {
     const body = document.getElementById("settings-body");
@@ -2002,12 +2177,21 @@
     const statusLabel = shell ? "空壳模式（未填角色名）" : `已挂载：${p.name}`;
 
     body.innerHTML = `
-      <div class="section-title">人格挂载</div>
+      <div class="section-title">人格挂载（PNG 角色卡 / 手动表单）</div>
       <div class="persona-panel" id="persona-mount-panel">
         <div class="persona-status-bar">
           <span class="gen-status-pill ${shell ? "is-shell" : ""}">${escapeHtml(statusLabel)}</span>
           <button class="pill-btn" id="persona-preview-prompt-btn" type="button">打印 Prompt</button>
         </div>
+
+        <div class="upload-strip" style="padding-top:0;border-top:none;">
+          <label class="upload-label-btn" for="persona-png-input">上传角色卡 PNG
+            <input class="upload-file-input" id="persona-png-input" type="file" accept=".png,image/png" />
+          </label>
+          <span class="note-gen-hint">支持 SillyTavern chara / ccv3</span>
+        </div>
+
+        ${renderPngReportHtml()}
 
         <div class="persona-field">
           <label for="persona-name">角色名 name <span class="req-mark">*必填</span></label>
@@ -2016,7 +2200,7 @@
 
         <div class="persona-field">
           <label for="persona-traits">性格关键词 traits</label>
-          <input class="persona-input" id="persona-traits" type="text" placeholder="例如：克制、记仇、口硬心软" value="${escapeAttr(p.traits)}" />
+          <textarea class="persona-textarea" id="persona-traits" placeholder="例如：克制、记仇、口硬心软（PNG 解析时自动填入 personality + description）">${escapeHtml(p.traits)}</textarea>
         </div>
 
         <div class="persona-field">
@@ -2086,6 +2270,28 @@
       </div>
     `;
 
+    document.getElementById("persona-png-input").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const result = await parseCharacterCard(file);
+      state.lastPngParseReport = result;
+
+      if (result.ok) {
+        // 统一写入 card 对象并回填表单 + 立即生效，同时允许用户手动修正后再点保存
+        state.persona = savePersona(result.card);
+        const finalPrompt = buildSystemPrompt(state.persona);
+        console.log("[Elowen][PNG] finalPrompt:", finalPrompt);
+        settingsFeedback = `已从 PNG 载入「${state.persona.name || "未命名"}」并回填表单，可直接去四个 App 使用或修改后保存。`;
+        renderSettings();
+        renderNotes();
+        renderMusic();
+        renderStudy();
+      } else {
+        settingsFeedback = result.error;
+        renderSettings();
+      }
+    });
+
     document.getElementById("persona-save-btn").addEventListener("click", () => {
       const nextCard = {
         name: document.getElementById("persona-name").value,
@@ -2108,6 +2314,7 @@
 
     document.getElementById("persona-clear-btn").addEventListener("click", () => {
       state.persona = savePersona(getDefaultPersona());
+      state.lastPngParseReport = null;
       const finalPrompt = buildSystemPrompt(state.persona);
       console.log(finalPrompt);
       settingsFeedback = "已清空人格字段，进入空壳模式。";
@@ -2428,8 +2635,8 @@
     return escapeHtml(str).replace(/'/g, "&#39;");
   }
 
-  // 挂载全局调试钩子，便于在控制台直接验证四端引擎与 buildSystemPrompt
   window.ElowenEngine = {
+    parseCharacterCard,
     buildSystemPrompt,
     buildUserPromptForApp,
     getPersona: () => Object.assign({}, state.persona),
