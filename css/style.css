@@ -326,7 +326,7 @@ button {
   gap: 6px;
 }
 
-/* ==================== 分页桌面 + 小组件引擎 + 20 App 网格 ==================== */
+/* ==================== 分页桌面 + 手指跟随滑动手势 ==================== */
 #page-home {
   display: flex;
   flex-direction: column;
@@ -382,19 +382,37 @@ button {
   overflow: hidden;
   width: 100%;
   touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior-x: contain;
+}
+
+.desktop-pager-viewport.is-dragging-pager {
+  touch-action: none;
+}
+
+.desktop-pager-viewport.is-dragging-pager .desktop-page {
+  overflow-y: hidden;
+}
+
+.desktop-pager-viewport.is-dragging-pager * {
+  overscroll-behavior: none;
 }
 
 .desktop-pager-track {
   display: flex;
   width: 200%;
   height: 100%;
-  transition: transform 0.28s cubic-bezier(0.22, 0.8, 0.25, 1);
+  will-change: transform;
+  transform: translate3d(0px, 0, 0);
 }
 
 .desktop-page {
   width: 50%;
+  flex: 0 0 50%;
   height: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 2px 2px 12px;
   scrollbar-width: none;
 }
