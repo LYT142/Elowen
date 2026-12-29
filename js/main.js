@@ -2,7 +2,7 @@
    Elowen · 缓慢生长的黑白小机 · 主控制引擎 (v2.0)
    阶段A：设备级 mediaLibrary + 角色卡 world 引用/痕迹分离
    阶段B：widgetRegistry + 手指跟随分页桌面 + 长按编辑/拖拽/增删
-   阶段C：realityBridge (Open-Meteo/Battery/Online/Notify/.ics/vCard)
+   阶段C：realityBridge + 阅读器“基于角色卡人格的折叠式批注”
    ========================================================= */
 
 (function () {
@@ -42,9 +42,7 @@
 曲名和艺人由你根据人格合理生成，不要伪造真实存在歌曲的版权信息。
 
 阅读/批注：
-<phone_reader doc_title="...">
-  <highlight text="...">角色口吻批注，1–2句</highlight>
-</phone_reader>
+按前端指定的 JSON 数组返回（paragraph_index, quote, comment），quote 必须逐字匹配原文段落。
 
 消息/通讯录动态：
 <phone_message thread="..." from="...">消息正文</phone_message>
@@ -191,14 +189,26 @@
           name: "阴翳礼赞_节选.md",
           size: "2 KB",
           uploadedAt: "设备预置",
-          content: "美不存在于物体之中，而存在于物与物产生的阴翳的波纹和明暗之中。\n把不需要的亮部关掉之后，器物的轮廓反而更加安稳。"
+          content: [
+            "美不存在于物体之中，而存在于物与物产生的阴翳的波纹和明暗之中。",
+            "譬如夜光杯放在暗处才能发散出微光，宝石一旦放在强烈的日光下，就会丧失它原有的那种深沉的魅力。如果离开阴翳的烘托，美也就跟着消失了。",
+            "因此，东方人习惯在幽暗的房间里使用黑漆器皿，在昏黄烛火下用金粉描边，并非出于铺张，而是为了让器物顺从暗影的脾性。",
+            "把不需要的亮部关掉之后，器物的轮廓反而更加安稳；人也是如此，只有在光线退到桌角的时候，才会听清自己心里原本的声音。",
+            "我们在屋檐下留出一片深深的阴影，不是为了躲避太阳，而是为了替疲惫的眼睛保留一处不必迎合强光的角落。"
+          ].join("\n\n")
         },
         {
           id: "media_d1",
           name: "Elowen_Growth_Log_Oct.md",
           size: "4 KB",
           uploadedAt: "今天 22:10",
-          content: "十月底的风开始变沉，阳台上的薄荷剪掉一半之后只留下安静的根须。\n如果一个人每天只比昨天多记住一件小事，一年后会不会变成一座安静的图书馆。"
+          content: [
+            "十月底的风开始变沉，阳台上的薄荷剪掉一半之后只留下安静的根须。",
+            "如果一个人每天只比昨天多记住一件小事，一年后会不会变成一座安静的图书馆。",
+            "林墨说楼道的声控灯总是不太灵敏，我倒觉得那样刚好，上楼时能听见鞋底踩在水泥台阶上的回声，把白天的喧闹留在门外。",
+            "真正重要的决定往往不是在热闹的桌面上做出的，而是在谁都没有开口的空隙里慢慢成形。",
+            "记下这些并不是为了回头炫耀自己有多清醒，只是怕时间走得太快，把本来属于自己的那点手感磨平了。"
+          ].join("\n\n")
         }
       ]
     };
@@ -459,16 +469,11 @@
         { mediaId: "media_m2", note: "干净的室外雨声底噪。" },
         { mediaId: "media_m3", note: "适合翻看资料或休息。" }
       ],
+      // 空壳模式下不生成批注，阅读器保持纯文本
       reader: {
         docRefId: "media_d0",
-        progress: "68%",
-        highlights: [
-          {
-            id: "shell-r1",
-            quote: "把不需要的亮部关掉之后，器物的轮廓反而更加安稳。",
-            comment: "一段平实的排版与光线观察记录。"
-          }
-        ]
+        progress: "0%",
+        annotationsByDoc: {}
       },
       messages: {
         c_assistant: [{ from: "them", type: "text", content: "今日待办：买牛奶、周四交报告。", time: "09:20" }],
@@ -496,7 +501,14 @@
     if (!Array.isArray(w.notes)) w.notes = fallback.notes;
     if (!w.photoAnnotations || typeof w.photoAnnotations !== "object") w.photoAnnotations = fallback.photoAnnotations;
     if (!Array.isArray(w.playlist)) w.playlist = fallback.playlist;
-    if (!w.reader || typeof w.reader !== "object") w.reader = fallback.reader;
+    if (!w.reader || typeof w.reader !== "object") {
+      w.reader = fallback.reader;
+    } else {
+      if (!w.reader.docRefId) w.reader.docRefId = fallback.reader.docRefId;
+      if (!w.reader.annotationsByDoc || typeof w.reader.annotationsByDoc !== "object") {
+        w.reader.annotationsByDoc = {};
+      }
+    }
     if (!w.messages || typeof w.messages !== "object") w.messages = fallback.messages;
     if (!w.weatherTone) w.weatherTone = fallback.weatherTone;
     return w;
@@ -720,7 +732,154 @@
     }
   }
 
-  /* -------------------- 6. 世界初始化包生成（每卡只执行一次） -------------------- */
+  /* -------------------- 6. 段落拆分 & 角色卡折叠式批注引擎 -------------------- */
+  function splitDocIntoParagraphs(content) {
+    return String(content || "")
+      .split(/\r?\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((text, index) => ({ index, text }));
+  }
+
+  function buildReaderAnnotationUserPrompt(card, paragraphs) {
+    const charName = String((card && card.name) || "").trim();
+    const paragraphListText = paragraphs.map((p) => `[${p.index}] ${p.text}`).join("\n");
+
+    return `你正在以 ${charName} 的身份阅读以下文本。根据你的性格与说话方式，对其中你认为“有营养、有深刻含义”的段落生成批注。
+
+规则：
+- 只批注真正值得停留的段落，不要每段都批。整章批注数量控制在 3–6 条。
+- 每条批注必须绑定到某个段落 index，并引用该段落中的原文片段（quote）。
+- quote 必须是段落中逐字存在的子串，不得改写或编造。
+- 批注正文（comment）用 ${charName} 的口吻写，1–2 句，体现其性格与关注点。
+- 不得复述段落原文，不得写通用书评。
+- 返回 JSON 数组：[{ "paragraph_index": number, "quote": string, "comment": string }]
+
+待阅读段落：
+${paragraphListText}`;
+  }
+
+  function pickExactQuoteFromParagraph(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return "";
+    // 优先取包含标点切分出的实质分句
+    const clauses = clean
+      .split(/(?<=[，。；！？、,.!?;])/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 6);
+    if (clauses.length > 0) {
+      const candidate = clauses.find((s) => s.length >= 10 && s.length <= 36) || clauses[0];
+      return candidate.length > 42 ? candidate.slice(0, 32) : candidate;
+    }
+    return clean.length > 32 ? clean.slice(0, 26) : clean;
+  }
+
+  function generateFallbackParagraphAnnotations(card, paragraphs) {
+    if (!paragraphs || paragraphs.length === 0 || isShellMode(card)) return [];
+
+    const v = extractPersonaVoice(card);
+    // 按内容长度挑选最有信息量的段落，控制 3–6 条且尽量分布均匀
+    const targetCount = Math.min(Math.max(3, Math.min(5, paragraphs.length)), 6, paragraphs.length);
+    const step = paragraphs.length / targetCount;
+    const chosenIndices = [];
+    for (let i = 0; i < targetCount; i++) {
+      const start = Math.floor(i * step);
+      const end = Math.min(paragraphs.length, Math.floor((i + 1) * step));
+      let bestIdx = start;
+      let bestLen = -1;
+      for (let j = start; j < Math.max(start + 1, end); j++) {
+        if (paragraphs[j].text.length > bestLen) {
+          bestLen = paragraphs[j].text.length;
+          bestIdx = j;
+        }
+      }
+      if (!chosenIndices.includes(bestIdx)) chosenIndices.push(bestIdx);
+    }
+
+    const rationalAngles = [
+      "把因果先撇清再谈感受，这一步往往最容易被人省掉。",
+      "条件成立才谈结论；这里把边界划出来，省了后面许多废话。",
+      "真正决定走向的，从来不是声量大小，而是这一步的逻辑顺不顺。",
+      "字面说得克制，但背后的权衡比表面重得多。",
+      "把多余假设删掉之后，剩下的这条线反而站得稳。",
+      "记住这个前提，后面几处矛盾自然就能对上。"
+    ];
+    const emotionalAngles = [
+      "看到这一句时手指顿了一下，太像深夜一个人在屋里呆坐久了的感觉。",
+      "越是轻描淡写的地方，越容易藏着说不出口的委屈。",
+      "这种安静不是没有波澜，是压在底下没往外露。",
+      "读完心里跟着沉了半拍，好像被人顺手摸到了藏起来的软肋。",
+      "话没说满，偏偏这一截空白最让人走不出去。",
+      "有些时刻就是这样，等灯暗下来才发觉自己早就记挂上了。"
+    ];
+    const insomniaAngles = [
+      "凌晨还没睡的人最经不起这种句子，读完只会更清醒。",
+      "窗外要是刚好起风，这一段读起来就像在替这会儿的房间说话。"
+    ];
+
+    return chosenIndices.map((pIdx, idx) => {
+      const p = paragraphs[pIdx];
+      const quote = pickExactQuoteFromParagraph(p.text);
+      let comment = "";
+
+      if (v.isInsomnia && idx === 0) {
+        comment = insomniaAngles[0];
+      } else if (v.isRational) {
+        comment = rationalAngles[idx % rationalAngles.length];
+      } else {
+        comment = emotionalAngles[idx % emotionalAngles.length];
+      }
+
+      if (idx === 1 && v.firstSpeech) {
+        comment = `${v.firstSpeech} ${comment}`;
+      } else if (idx === 2 && v.location) {
+        comment += ` 若放在${v.location}那种环境里看，更是如此。`;
+      }
+
+      return {
+        paragraph_index: p.index,
+        quote,
+        comment: truncateField(comment, 120)
+      };
+    });
+  }
+
+  function validateAndSampleAnnotations(rawList, paragraphs) {
+    if (!Array.isArray(rawList)) return [];
+    const pMap = new Map(paragraphs.map((p) => [p.index, p]));
+    const valid = [];
+
+    rawList.forEach((item) => {
+      if (!item || typeof item !== "object") return;
+      const pIdx = Number(item.paragraph_index);
+      const quote = String(item.quote || "").trim();
+      const comment = String(item.comment || "").trim();
+      const pObj = pMap.get(pIdx);
+
+      if (!pObj) {
+        console.warn("[Elowen][ReaderAnnotation] 无效 paragraph_index，已丢弃:", item);
+        return;
+      }
+      if (!quote || pObj.text.indexOf(quote) === -1) {
+        console.warn(`[Elowen][ReaderAnnotation] quote 未在段落 [${pIdx}] 中逐字匹配，已丢弃:`, quote);
+        return;
+      }
+      if (!comment) return;
+
+      valid.push({ paragraph_index: pIdx, quote, comment });
+    });
+
+    // 若超过 6 条，按段落顺序均匀抽样 6 条
+    if (valid.length <= 6) return valid;
+    const sampled = [];
+    const step = valid.length / 6;
+    for (let i = 0; i < 6; i++) {
+      sampled.push(valid[Math.floor(i * step)]);
+    }
+    return sampled;
+  }
+
+  /* -------------------- 7. 世界初始化包生成（每卡只执行一次） -------------------- */
   function extractPersonaVoice(card) {
     const c = normalizeCard(card);
     const firstTrait = c.traits ? c.traits.split(/[，,、\n\s]+/).filter(Boolean)[0] : "";
@@ -849,16 +1008,14 @@
       preview: n.body.replace(/\s+/g, " ").slice(0, 36) + (n.body.length > 36 ? "……" : "")
     }));
 
+    const initialDoc = mediaLibrary.docs[0];
+    const initialParas = initialDoc ? splitDocIntoParagraphs(initialDoc.content) : [];
+    const initialAnns = initialDoc ? generateFallbackParagraphAnnotations(card, initialParas) : [];
+
     const reader = {
-      docRefId: "media_d0",
+      docRefId: initialDoc ? initialDoc.id : "media_d0",
       progress: "72%",
-      highlights: [
-        {
-          id: `r-${seed}-1`,
-          quote: "把不需要的亮部关掉之后，器物的轮廓反而更加安稳。",
-          comment: v.isRational ? "表述克制，立论直接落在实处。" : v.firstSpeech || "读到这一句的时候停了半拍。"
-        }
-      ]
+      annotationsByDoc: initialDoc ? { [initialDoc.id]: initialAnns } : {}
     };
 
     const messages = {
@@ -906,7 +1063,6 @@
   "contacts": [{ "id": "c1", "name": "联系人", "relation": "关系", "unread": 1 }],
   "notes": [{ "id": "n1", "title": "标题", "updated": "今天", "body": "正文" }],
   "playlist": [{ "title": "原创曲名", "artist": "艺人", "duration": "04:10", "note": "短评" }],
-  "reader": { "docTitle": "文档名", "highlights": [{ "id": "r1", "quote": "引文", "comment": "批注" }] },
   "messages": { "c1": [{ "from": "them", "content": "消息", "time": "22:48" }] },
   "weatherTone": "一句天气提醒的语气模板（不要编造具体温度数字）"
 }`;
@@ -968,38 +1124,6 @@
       saveMediaLibrary();
     }
 
-    const readerSrc = rawPack.reader && typeof rawPack.reader === "object" ? rawPack.reader : {};
-    let readerDocRefId = fallback.reader.docRefId;
-    if (readerSrc.docTitle && typeof readerSrc.docTitle === "string") {
-      const existingDoc = mediaLibrary.docs.find((d) => d.name === readerSrc.docTitle);
-      if (existingDoc) {
-        readerDocRefId = existingDoc.id;
-      } else {
-        const newDocId = `media_doc_${fnv1aHash(readerSrc.docTitle)}`;
-        mediaLibrary.docs.unshift({
-          id: newDocId,
-          name: readerSrc.docTitle,
-          size: "1 KB",
-          uploadedAt: "角色初始阅读",
-          content: (Array.isArray(readerSrc.highlights) && readerSrc.highlights[0] && readerSrc.highlights[0].quote) || readerSrc.docTitle
-        });
-        saveMediaLibrary();
-        readerDocRefId = newDocId;
-      }
-    }
-
-    const reader = {
-      docRefId: readerDocRefId,
-      progress: "64%",
-      highlights: Array.isArray(readerSrc.highlights) && readerSrc.highlights.length >= 1
-        ? readerSrc.highlights.slice(0, 3).map((h, idx) => ({
-            id: String((h && h.id) || `r_${Date.now()}_${idx}`),
-            quote: String((h && h.quote) || ""),
-            comment: String((h && h.comment) || "")
-          }))
-        : fallback.reader.highlights
-    };
-
     const messages = {};
     if (rawPack.messages && typeof rawPack.messages === "object") {
       Object.keys(rawPack.messages).forEach((threadKey) => {
@@ -1028,7 +1152,7 @@
       notes,
       photoAnnotations: fallback.photoAnnotations,
       playlist,
-      reader,
+      reader: fallback.reader,
       messages,
       weatherTone
     };
@@ -1068,7 +1192,7 @@
     return { world: generateFallbackWorldPack(card), usedRemote: false };
   }
 
-  /* -------------------- 7. CHAR 唯一切换入口 + cardChanged -------------------- */
+  /* -------------------- 8. CHAR 唯一切换入口 + cardChanged -------------------- */
   async function switchToCharacterCard(rawCard) {
     const card = normalizeCard(rawCard);
 
@@ -1078,6 +1202,7 @@
       state.activeChatId = null;
       state.activeTrackIndex = 0;
       state.musicPlaying = false;
+      state.expandedAnnotationParagraphs.clear();
       window.dispatchEvent(new CustomEvent("cardChanged", { detail: null }));
       return { cardId: null, reusedArchive: true, usedRemote: false };
     }
@@ -1101,6 +1226,7 @@
     state.activeChatId = null;
     state.activeTrackIndex = 0;
     state.musicPlaying = false;
+    state.expandedAnnotationParagraphs.clear();
 
     window.dispatchEvent(new CustomEvent("cardChanged", { detail: cardId }));
     const world = getActiveWorld();
@@ -1116,11 +1242,12 @@
     state.activeChatId = null;
     state.activeTrackIndex = 0;
     state.musicPlaying = false;
+    state.expandedAnnotationParagraphs.clear();
     window.dispatchEvent(new CustomEvent("cardChanged", { detail: cardId }));
     return { cardId, reusedArchive: true, usedRemote: false };
   }
 
-  /* -------------------- 8. 运行时状态 -------------------- */
+  /* -------------------- 9. 运行时状态 -------------------- */
   const state = {
     pageStack: ["page-home"],
     desktopPage: 0,
@@ -1142,6 +1269,8 @@
     recentActivityByApp: { notes: "", music: "", reader: "", chat: "" },
     crossAppCounter: 0,
     uploadedDocIds: { notes: null, reader: null },
+    // 批注折叠状态仅存内存（不持久化，每次打开重新折叠）
+    expandedAnnotationParagraphs: new Set(),
     generating: { worldInit: false, notes: false, music: false, reader: false, chat: false },
     statusHints: { notes: "", music: "", reader: "", chat: "" },
     settings: { silentGrowth: true, nightCurtain: true, whisperLog: false, lowBatteryGuard: true }
@@ -1149,7 +1278,7 @@
 
   loadGlobalState();
 
-  /* -------------------- 9. 阶段 B：widgetRegistry 小组件引擎 -------------------- */
+  /* -------------------- 10. 阶段 B：widgetRegistry 小组件引擎 -------------------- */
   const widgetRegistry = {
     clock: {
       id: "clock",
@@ -1444,7 +1573,7 @@
     modal.style.display = "flex";
   }
 
-  /* 桌面分页：严格“手指跟随”手势状态机（无 scroll-snap，无瞬时翻页） */
+  /* 桌面分页：严格“手指跟随”手势状态机 */
   function setupDesktopInteractions() {
     const pagerViewport = document.getElementById("desktop-pager-viewport");
     const pagerTrack = document.getElementById("desktop-pager-track");
@@ -1506,10 +1635,7 @@
       pagerTrack.style.transition = PAGER_TRANSITION;
       pagerTrack.style.transform = `translate3d(${targetX}px, 0, 0)`;
 
-      const finish = () => {
-        clearPagerTransition();
-      };
-
+      const finish = () => clearPagerTransition();
       const onEnd = (ev) => {
         if (ev.target !== pagerTrack || ev.propertyName !== "transform") return;
         pagerTrack.removeEventListener("transitionend", onEnd);
@@ -1542,17 +1668,11 @@
     }
 
     window.addEventListener("resize", () => {
-      if (!gesture.active && !gesture.animating) {
-        snapPageImmediate(state.desktopPage);
-      }
+      if (!gesture.active && !gesture.animating) snapPageImmediate(state.desktopPage);
     });
 
-    /* ---------- 统一手势核心（Touch 为主，同时支持鼠标拖动验证） ---------- */
     function beginDrag(clientX, clientY, targetEl) {
-      if (state.desktopEditMode && targetEl && targetEl.closest(".widget-card")) {
-        return;
-      }
-
+      if (state.desktopEditMode && targetEl && targetEl.closest(".widget-card")) return;
       clearPagerTransition();
 
       const pageWidth = getPageWidth();
@@ -1563,7 +1683,6 @@
       gesture.startY = clientY;
       gesture.currentPageIndex = state.desktopPage;
       gesture.pageWidth = pageWidth;
-      // 严禁读取 transform 矩阵，直接从当前页索引 * 页宽计算 baseTranslateX
       gesture.baseTranslateX = -gesture.currentPageIndex * pageWidth;
       gesture.dx = 0;
       gesture.lastMoveX = clientX;
@@ -1587,21 +1706,15 @@
 
       const rawDx = clientX - gesture.startX;
       const rawDy = clientY - gesture.startY;
-
-      if (Math.abs(rawDx) > 8 || Math.abs(rawDy) > 8) {
-        clearTimeout(gesture.longPressTimer);
-      }
+      if (Math.abs(rawDx) > 8 || Math.abs(rawDy) > 8) clearTimeout(gesture.longPressTimer);
 
       if (!gesture.directionLocked) {
-        if (Math.abs(rawDx) < 5 && Math.abs(rawDy) < 5) {
-          return;
-        }
+        if (Math.abs(rawDx) < 5 && Math.abs(rawDy) < 5) return;
         if (Math.abs(rawDx) > Math.abs(rawDy)) {
           gesture.directionLocked = true;
           gesture.isHorizontalDragging = true;
           pagerViewport.classList.add("is-dragging-pager");
         } else {
-          // 明确纵向滚动，放弃本次横向手势
           gesture.directionLocked = true;
           gesture.isHorizontalDragging = false;
           gesture.active = false;
@@ -1610,10 +1723,7 @@
       }
 
       if (!gesture.isHorizontalDragging) return;
-
-      if (rawEvent && rawEvent.cancelable) {
-        rawEvent.preventDefault();
-      }
+      if (rawEvent && rawEvent.cancelable) rawEvent.preventDefault();
 
       const now = performance.now();
       const dt = now - gesture.lastMoveTime;
@@ -1623,19 +1733,16 @@
         gesture.lastMoveTime = now;
       }
 
-      // 边界橡皮筋阻尼：第一页右滑 / 最后一页左滑
       let appliedDx = rawDx;
       const atFirstRightEdge = gesture.currentPageIndex === 0 && rawDx > 0;
       const atLastLeftEdge = gesture.currentPageIndex === MAX_PAGE_INDEX && rawDx < 0;
       if (atFirstRightEdge || atLastLeftEdge) {
         const maxOverscroll = gesture.pageWidth * 0.34;
-        const damped = Math.sign(rawDx) * Math.min(maxOverscroll, Math.abs(rawDx) * 0.36);
-        appliedDx = damped;
+        appliedDx = Math.sign(rawDx) * Math.min(maxOverscroll, Math.abs(rawDx) * 0.36);
       }
 
       gesture.dx = appliedDx;
-      const nextTranslateX = gesture.baseTranslateX + appliedDx;
-      pagerTrack.style.transform = `translate3d(${nextTranslateX}px, 0, 0)`;
+      pagerTrack.style.transform = `translate3d(${gesture.baseTranslateX + appliedDx}px, 0, 0)`;
     }
 
     function endDrag() {
@@ -1650,19 +1757,14 @@
 
       gesture.suppressClickUntil = performance.now() + 260;
 
-      // 若最后一次 move 距离松手已超过 80ms，说明手指停顿后再抬起，速度视为 0
       const idleMs = performance.now() - gesture.lastMoveTime;
       const velocity = idleMs > 80 ? 0 : gesture.velocity;
       const dx = gesture.dx;
-      const thresholdDist = gesture.pageWidth * 0.2;
-      const thresholdVel = 0.3; // px/ms
+      const distTriggered = Math.abs(dx) > gesture.pageWidth * 0.2;
+      const velTriggered = Math.abs(velocity) > 0.3;
 
       let targetPage = gesture.currentPageIndex;
-      const distTriggered = Math.abs(dx) > thresholdDist;
-      const velTriggered = Math.abs(velocity) > thresholdVel;
-
       if (distTriggered || velTriggered) {
-        // 翻页方向由 dx 和 velocity 符号共同决定
         let dir = 0;
         if (dx !== 0 && velocity !== 0 && Math.sign(dx) === Math.sign(velocity)) {
           dir = Math.sign(dx);
@@ -1671,12 +1773,8 @@
         } else if (distTriggered) {
           dir = Math.sign(dx);
         }
-
-        if (dir < 0 && gesture.currentPageIndex < MAX_PAGE_INDEX) {
-          targetPage = gesture.currentPageIndex + 1;
-        } else if (dir > 0 && gesture.currentPageIndex > 0) {
-          targetPage = gesture.currentPageIndex - 1;
-        }
+        if (dir < 0 && gesture.currentPageIndex < MAX_PAGE_INDEX) targetPage = gesture.currentPageIndex + 1;
+        else if (dir > 0 && gesture.currentPageIndex > 0) targetPage = gesture.currentPageIndex - 1;
       }
 
       gesture.isHorizontalDragging = false;
@@ -1684,31 +1782,19 @@
       animateToPage(targetPage);
     }
 
-    // Touch 事件（原生手指跟随）
-    pagerViewport.addEventListener(
-      "touchstart",
-      (e) => {
-        if (!e.touches || e.touches.length !== 1) return;
-        const t = e.touches[0];
-        beginDrag(t.clientX, t.clientY, e.target);
-      },
-      { passive: true }
-    );
+    pagerViewport.addEventListener("touchstart", (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      beginDrag(e.touches[0].clientX, e.touches[0].clientY, e.target);
+    }, { passive: true });
 
-    pagerViewport.addEventListener(
-      "touchmove",
-      (e) => {
-        if (!gesture.active || !e.touches || e.touches.length !== 1) return;
-        const t = e.touches[0];
-        moveDrag(t.clientX, t.clientY, e);
-      },
-      { passive: false }
-    );
+    pagerViewport.addEventListener("touchmove", (e) => {
+      if (!gesture.active || !e.touches || e.touches.length !== 1) return;
+      moveDrag(e.touches[0].clientX, e.touches[0].clientY, e);
+    }, { passive: false });
 
     pagerViewport.addEventListener("touchend", () => endDrag(), { passive: true });
     pagerViewport.addEventListener("touchcancel", () => endDrag(), { passive: true });
 
-    // 桌面端鼠标调试兼容（仅在非触控鼠标按下拖动时生效）
     let mouseDown = false;
     pagerViewport.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
@@ -1716,8 +1802,7 @@
       beginDrag(e.clientX, e.clientY, e.target);
     });
     window.addEventListener("mousemove", (e) => {
-      if (!mouseDown) return;
-      moveDrag(e.clientX, e.clientY, e);
+      if (mouseDown) moveDrag(e.clientX, e.clientY, e);
     });
     window.addEventListener("mouseup", () => {
       if (!mouseDown) return;
@@ -1725,17 +1810,12 @@
       endDrag();
     });
 
-    // 拖动翻页刚结束时拦截误触点击
-    pagerViewport.addEventListener(
-      "click",
-      (e) => {
-        if (performance.now() < gesture.suppressClickUntil) {
-          e.stopPropagation();
-          e.preventDefault();
-        }
-      },
-      true
-    );
+    pagerViewport.addEventListener("click", (e) => {
+      if (performance.now() < gesture.suppressClickUntil) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    }, true);
 
     document.getElementById("desktop-edit-toggle-btn").addEventListener("click", () => {
       state.desktopEditMode = !state.desktopEditMode;
@@ -1771,7 +1851,6 @@
       renderDesktopWidgets();
     });
 
-    // 小组件点击、编辑按键与 HTML5 拖放排序
     pagerViewport.addEventListener("click", (e) => {
       const actBtn = e.target.closest("[data-w-act]");
       if (actBtn) {
@@ -1781,15 +1860,12 @@
         const item = world.layout[idx];
         if (!item) return;
 
-        if (act === "delete") {
-          world.layout.splice(idx, 1);
-        } else if (act === "size") {
+        if (act === "delete") world.layout.splice(idx, 1);
+        else if (act === "size") {
           const sizes = ["1x1", "2x1", "2x2"];
-          const next = sizes[(sizes.indexOf(item.size || "1x1") + 1) % sizes.length];
-          item.size = next;
-        } else if (act === "page") {
-          item.page = item.page === 0 ? 1 : 0;
-        } else if (act === "prev" && idx > 0) {
+          item.size = sizes[(sizes.indexOf(item.size || "1x1") + 1) % sizes.length];
+        } else if (act === "page") item.page = item.page === 0 ? 1 : 0;
+        else if (act === "prev" && idx > 0) {
           const tmp = world.layout[idx - 1];
           world.layout[idx - 1] = world.layout[idx];
           world.layout[idx] = tmp;
@@ -1808,9 +1884,7 @@
       }
 
       const cardEl = e.target.closest(".widget-card");
-      if (cardEl && !state.desktopEditMode) {
-        handleWidgetClick(cardEl.getAttribute("data-widget-id"));
-      }
+      if (cardEl && !state.desktopEditMode) handleWidgetClick(cardEl.getAttribute("data-widget-id"));
     });
 
     pagerViewport.addEventListener("dragstart", (e) => {
@@ -1857,7 +1931,7 @@
     snapPageImmediate(state.desktopPage);
   }
 
-  /* -------------------- 10. 桌面主题 & 现实状态同步 -------------------- */
+  /* -------------------- 11. 桌面主题 & 现实状态同步 -------------------- */
   function renderDesktopWorldTheme() {
     const card = getActiveCard();
     const world = getActiveWorld();
@@ -1968,7 +2042,7 @@
     renderDesktopWidgets();
   });
 
-  /* -------------------- 11. 阶段 C：.ics 与 vCard 导入导出 -------------------- */
+  /* -------------------- 12. .ics 与 vCard 导入导出 -------------------- */
   function parseIcsAndImport(icsText) {
     const world = getActiveWorld();
     if (!Array.isArray(world.schedule)) world.schedule = [];
@@ -2074,7 +2148,7 @@
     URL.revokeObjectURL(url);
   }
 
-  /* -------------------- 12. 导航与页面栈 -------------------- */
+  /* -------------------- 13. 导航与页面栈 -------------------- */
   const allPages = Array.from(document.querySelectorAll(".app-page"));
   const btnGlobalBack = document.getElementById("btn-global-back");
   const btnGlobalHome = document.getElementById("btn-global-home");
@@ -2114,7 +2188,7 @@
   btnGlobalBack.addEventListener("click", goBack);
   btnGlobalHome.addEventListener("click", goHome);
 
-  /* -------------------- 13. 全端统一重渲染 -------------------- */
+  /* -------------------- 14. 全端统一重渲染 -------------------- */
   function renderAllWorldDrivenApps() {
     renderDesktopWorldTheme();
     renderDesktopWidgets();
@@ -2130,6 +2204,7 @@
   }
 
   window.addEventListener("cardChanged", () => {
+    state.expandedAnnotationParagraphs.clear();
     renderAllWorldDrivenApps();
     const activePage = state.pageStack[state.pageStack.length - 1];
     if (activePage === "page-chat-detail" || activePage === "page-notes-detail") {
@@ -2140,7 +2215,7 @@
   window.addEventListener("online", syncRealityClockAndNetwork);
   window.addEventListener("offline", syncRealityClockAndNetwork);
 
-  /* -------------------- 14. 桌面 20 App 跳转 -------------------- */
+  /* -------------------- 15. 桌面 20 App 跳转 -------------------- */
   document.getElementById("desktop-grid").addEventListener("click", (e) => {
     const tile = e.target.closest(".app-tile");
     if (!tile) return;
@@ -2170,11 +2245,46 @@
     if (appKey === "files") renderFilesApp();
     if (appKey === "weather") renderWeatherWorld();
     if (appKey === "health") renderHealth();
-    if (appKey === "study") renderStudy();
+    if (appKey === "study") {
+      // 每次打开阅读 APP 时重新折叠，不持久化展开状态
+      state.expandedAnnotationParagraphs.clear();
+      openActiveBookInReader();
+    }
     showPage(`page-${appKey}`, true);
   }
 
   function openPlaceholder(key) {
+    const placeholderCatalog = {
+      "group-chat": { header: "建群 / 多人群聊", badge: "GROUP", title: "多人聊天室（扩展入口）", desc: "这里将用于拉起多方对话，支持群公告与成员私聊跳转。", meta: ["支持：多角色同屏发声", "状态：已接入主导航栈"] },
+      "voice-room": { header: "语音通话房", badge: "VOICE", title: "夜间低噪语音室", desc: "用于模拟实时语音连线、环境白噪音混音与静音陪伴模式。", meta: ["采样：单声道温暖底噪", "状态：界面入口就绪"] },
+      "alt-account": { header: "通讯小号", badge: "ALT-ID", title: "只读小号 · 影子视窗", desc: "切换至匿名或备份小号身份，查看不同的朋友圈权限与未公开草稿。", meta: ["当前账号：Elowen_Main", "备用账号：Shadow_0419"] },
+      "chat-profile": { header: "联系人档案", badge: "PROFILE", title: "关系档案与亲密刻度", desc: "展示联系人备注、共同记忆碎片、专属铃声以及隐藏事件。", meta: ["可见度：私密", "状态：随世界书与对话生长"] },
+      "chat-file": { header: "发送文件", badge: "FILE", title: "文件传输抽屉", desc: "支持在对话中直接投递备忘录手稿、歌单或加密压缩包。", meta: ["格式：.md / .txt / .mono", "状态：已预留"] },
+      "chat-voice": { header: "发送语音", badge: "AUDIO", title: "语音条录制器", desc: "按住录制模拟语音条，附带实时声波纹与自动文字转写。", meta: ["时长上限：60秒", "状态：已预留"] },
+      "chat-gallery": { header: "图库选图", badge: "IMAGE", title: "从暗房相册发送影像", desc: "直接选取黑白相册内的胶片色块发送至聊天窗口。", meta: ["来源：本地相册", "状态：已预留"] },
+      "chat-gift": { header: "赠送礼物", badge: "GIFT", title: "心意小物橱窗", desc: "可挑选钢笔、旧书、热饮或胶卷等礼物卡片送给联系人。", meta: ["包装：牛皮纸 + 细麻绳", "状态：已预留"] },
+      "chat-transfer": { header: "虚拟转账", badge: "PAY", title: "零钱转账面板", desc: "向联系人发出带有附言的虚拟转账卡片，并自动同步至钱包账单。", meta: ["关联账户：ELOWEN BLACK CARD", "状态：已预留"] },
+      "forum": { header: "隐秘论坛", badge: "FORUM", title: "城北夜间匿名版", desc: "黑白极简BBS风格社区，浏览都市怪谈、旧物交换与深夜电台点歌帖。", meta: ["在线人数：19", "版规：禁止喧哗"] },
+      "virtual-circle": { header: "虚拟朋友圈", badge: "FEED+", title: "时间线深度扩展", desc: "支持筛选分组可见动态、定时发送与夜间心情标签。", meta: ["当前状态：已实现基础点赞"] },
+      "takeout": { header: "深夜外卖", badge: "FOOD", title: "24小时热食与热饮外送", desc: "点选盐面包、黑芝麻糊或热乌龙茶，追踪配送骑手在雨夜地图上的移动。", meta: ["配送范围：静安巷方圆 3 公里", "状态：已预留"] },
+      "wardrobe": { header: "黑白服饰间", badge: "OUTFIT", title: "衣橱搭配与材质记录", desc: "收录羊绒开衫、风衣、帆布鞋等黑白灰单品，随天气 App 自动建议穿搭。", meta: ["风格：极简 / 宽松 / 纯棉", "状态：已预留"] },
+      "virtual-transfer": { header: "虚拟转账", badge: "BANK+", title: "银行卡与收支扩展", desc: "支持向任意角色转账、设置零花钱限额或生成月度极简账单图表。", meta: ["尾号：0419", "状态：已预留"] },
+      "secret-diary": { header: "心事簿", badge: "DIARY", title: "仅限本人解锁的心事簿", desc: "比普通备忘录更私密的情绪碎纸机，记录无法发出的句子。", meta: ["加密：四位数字暗锁", "状态：已预留"] },
+      "private-vault": { header: "加密暗格", badge: "VAULT", title: "双重加密影像保险箱", desc: "收纳未曾洗出的胶片与带日期批注的私密图文。", meta: ["状态：已预留"] },
+      "heart-calendar": { header: "心动日历", badge: "HEART", title: "纪念日与微妙瞬间标记", desc: "记录第一次淋雨、第一次一起听歌以及情绪起伏的细微刻度。", meta: ["状态：已预留"] },
+      "listen-together": { header: "一起听歌", badge: "SYNC", title: "双人同步黑胶播放器", desc: "与在线联系人共用同一张黑胶唱片，同步进度条与实时弹幕耳语。", meta: ["状态：已预留"] },
+      "date-route": { header: "约会路线", badge: "ROUTE", title: "慢步散步与约会轨迹", desc: "串联旧书店、便利店与天台的夜间散步规划。", meta: ["推荐耗时：45 分钟", "状态：已预留"] },
+      "mcp-ext": { header: "MCP 扩展", badge: "MCP", title: "外部工具与模型接口面板", desc: "预留 GitHub / 本地记忆 / 智能硬件联动接口配置说明。", meta: ["协议版本：MCP Ready", "状态：仅做扩展说明"] },
+      "co-read": { header: "共读计划", badge: "READ", title: "双人共读笔记与划重点", desc: "与朋友一起读同一本诗集或小说，互相看见对方折角处的批注。", meta: ["状态：已预留"] },
+      "smart-home": { header: "智能家居", badge: "HOME", title: "房间灯光与加湿器中控", desc: "一键调节台灯色温、窗帘开合与留声机定时关闭。", meta: ["室内温度：21°C", "状态：已预留"] },
+      "farming": { header: "阳台种田", badge: "PLANT", title: "慢生长植物观察日志", desc: "每天浇水、松土、记录叶片发芽长度的纯文字养成小游戏。", meta: ["当前作物：薄荷、迷迭香", "状态：已预留"] },
+      "cooking": { header: "深夜做饭", badge: "COOK", title: "一人食或两人份夜宵厨房", desc: "按步骤煮一碗热汤面或烤两片吐司，触发不同的对话气泡。", meta: ["食材库存：鸡蛋、面条、黑芝麻", "状态：已预留"] },
+      "story-date": { header: "约会剧情", badge: "STORY", title: "交互式短篇约会章节", desc: "在雨夜便利店或天台开启多分支选项的文字约会。", meta: ["状态：已预留"] },
+      "if-branch": { header: "IF 分支", badge: "IF", title: "如果当时没有错过", desc: "探索平行时间线里的不同选择与隐藏结局档案。", meta: ["已解锁分支：0 / 4", "状态：已预留"] },
+      "dream-dungeon": { header: "梦境副本", badge: "DREAM", title: "凌晨三点的意识迷宫", desc: "纯黑白文字探索副本，收集散落的记忆碎片解锁特殊称呼。", meta: ["当前精神值：稳定", "状态：已预留"] },
+      "peripherals": { header: "外设联动", badge: "IO", title: "外设与桌面硬件联动", desc: "蓝牙机械键盘、电子墨水屏与桌面时钟的同步协议。", meta: ["连接方式：BLE 5.3", "状态：已预留"] }
+    };
+
     const info = placeholderCatalog[key] || {
       header: "功能扩展", badge: "RESERVED", title: "模块待生长",
       desc: "该入口已在 Elowen 小机中预留，后续将接入完整交互。", meta: ["状态：等待扩展"]
@@ -2189,7 +2299,7 @@
     showPage("page-placeholder", true);
   }
 
-  /* -------------------- 15. 社交聊天（读 world.contacts & world.messages + vCard 导入导出） -------------------- */
+  /* -------------------- 16. 统一生成驱动（便签/音乐/阅读/消息） -------------------- */
   function getCrossAppContextHint(targetApp) {
     const prev = state.lastGenApp;
     if (!prev || prev === targetApp) return "";
@@ -2228,9 +2338,8 @@
       return `请为播放器推荐一首契合当前人格与场景的曲目（禁止伪造真实存在歌曲的版权信息），仅输出：\n<phone_music track="..." artist="..." source="card_recommended">\n  <now_playing_note>角色口吻短评，1句以内</now_playing_note>\n</phone_music>${moodHint ? `\n心境参考：${moodHint}` : ""}${crossHint}`;
     }
     if (appKey === "reader") {
-      const focusHint = String((payload && payload.focus) || "").trim();
-      const fileBlock = buildUploadedFileBlock("reader");
-      return `请基于当前阅读文档选取一句真实存在的句子作为摘录，并写一段符合当前人格的批注（1–2句），仅输出：\n<phone_reader doc_title="...">\n  <highlight text="...">角色口吻批注，1–2句</highlight>\n</phone_reader>${focusHint ? `\n批注关注角度：${focusHint}` : ""}${fileBlock}${crossHint}`;
+      const paragraphs = (payload && Array.isArray(payload.paragraphs)) ? payload.paragraphs : [];
+      return `${buildReaderAnnotationUserPrompt(getActiveCard(), paragraphs)}${crossHint}`;
     }
     if (appKey === "chat") {
       const thread = String((payload && payload.thread) || "Elowen");
@@ -2296,32 +2405,21 @@
       note: (inner.match(/<now_playing_note>([\s\S]*?)<\/now_playing_note>/i) || [])[1]?.trim() || inner.trim()
     };
   }
-  function parsePhoneReaderXml(rawText) {
-    const match = String(rawText || "").match(/<phone_reader\b([^>]*)>([\s\S]*?)<\/phone_reader>/i);
-    if (!match) return null;
-    const attrs = match[1] || "";
-    const inner = match[2] || "";
-    const hlMatch = inner.match(/<highlight\b([^>]*)>([\s\S]*?)<\/highlight>/i);
-    return {
-      docTitle: (attrs.match(/doc_title="([^"]*)"/i) || [])[1]?.trim() || "",
-      quote: hlMatch ? ((hlMatch[1] || "").match(/text="([^"]*)"/i) || [])[1]?.trim() || "" : "",
-      comment: hlMatch ? (hlMatch[2] || "").trim() : inner.trim()
-    };
-  }
   function parsePhoneMessageXml(rawText) {
     const match = String(rawText || "").match(/<phone_message\b([^>]*)>([\s\S]*?)<\/phone_message>/i);
     if (!match) return null;
     return { body: (match[2] || "").trim() };
   }
 
+  /* -------------------- 17. 社交聊天 -------------------- */
   function generateFallbackChatMessage(card, threadName, userMsg) {
     if (isShellMode(card)) {
       const neutral = userMsg ? "收到了，我一会儿看一下。" : "下班路过超市，需要带牛奶吗？";
       return `<phone_message thread="${escapeAttr(threadName)}" from="${escapeAttr(threadName)}">${neutral}</phone_message>`;
     }
     const v = extractPersonaVoice(card);
-    let reply = userMsg
-      ? (v.isRational ? `看到了。先把要点记着，晚点细说。` : `${v.firstSpeech ? v.firstSpeech + " " : ""}刚收到你的消息，先顾好眼前这件吧。`)
+    const reply = userMsg
+      ? (v.isRational ? "看到了。先把要点记着，晚点细说。" : `${v.firstSpeech ? v.firstSpeech + " " : ""}刚收到你的消息，先顾好眼前这件吧。`)
       : (v.firstSpeech || "忙完手边那阵再歇，别硬撑。");
     return `<phone_message thread="${escapeAttr(threadName)}" from="${escapeAttr(threadName)}">${reply}</phone_message>`;
   }
@@ -2486,7 +2584,7 @@
     if (e.key === "Enter") sendChatMessage();
   });
 
-  /* -------------------- 16. 备忘录（读 world.notes + 文本存入设备 mediaLibrary） -------------------- */
+  /* -------------------- 18. 备忘录 -------------------- */
   function extractSummaryBulletsFromText(rawText) {
     return String(rawText || "")
       .split(/\n+|(?<=[。！？.!?])\s*/)
@@ -2672,7 +2770,7 @@
     });
   }
 
-  /* -------------------- 17. 音乐 App（mediaLibrary.tracks + world.playlist 引用与短评） -------------------- */
+  /* -------------------- 19. 音乐 App -------------------- */
   function generateFallbackMusic(card, moodHint) {
     if (isShellMode(card)) {
       return `<phone_music track="White Noise Loop" artist="Ambient Archive" source="card_recommended">\n  <now_playing_note>干净的白噪音底噪。</now_playing_note>\n</phone_music>`;
@@ -2803,117 +2901,262 @@
     renderDesktopWidgets();
   });
 
-  /* -------------------- 18. 学习 / 阅读（mediaLibrary.docs + world.reader 引用与批注） -------------------- */
-  function generateFallbackReader(card, focusHint) {
+  /* -------------------- 20. 学习 / 阅读 App（基于角色卡人格的折叠式批注） -------------------- */
+  function getCurrentReaderDoc() {
     const world = getActiveWorld();
-    const docId = state.uploadedDocIds.reader || (world.reader && world.reader.docRefId) || "media_d0";
-    const doc = mediaLibrary.docs.find((d) => d.id === docId) || mediaLibrary.docs[0];
-    const docTitle = doc ? doc.name : "《阴翳礼赞》";
-    const sentences = doc ? extractSummaryBulletsFromText(doc.content) : [];
-    const quote = sentences[0] || "把不需要的亮部关掉之后，器物的轮廓反而更加安稳。";
-
-    if (isShellMode(card)) {
-      return `<phone_reader doc_title="${escapeAttr(docTitle)}">\n  <highlight text="${escapeAttr(quote)}">核心意思清晰，可留作后续参考。</highlight>\n</phone_reader>`;
-    }
-    const v = extractPersonaVoice(card);
-    const comment = v.isRational
-      ? `这段把「${focusHint || "核心定义"}」说透了，不绕弯子。`
-      : (v.firstSpeech ? `${v.firstSpeech} 读到这里停了一下。` : "这一句收得很轻，却留得住余韵。");
-    return `<phone_reader doc_title="${escapeAttr(docTitle)}">\n  <highlight text="${escapeAttr(quote)}">${comment}</highlight>\n</phone_reader>`;
+    const readerState = world.reader || {};
+    const docId = state.uploadedDocIds.reader || readerState.docRefId;
+    return mediaLibrary.docs.find((d) => d.id === docId) || mediaLibrary.docs[0] || null;
   }
 
-  async function requestGeneratedReader(focusHint) {
+  async function openActiveBookInReader(forceRegenerate = false) {
+    const card = getActiveCard();
+    const world = getActiveWorld();
+    const doc = getCurrentReaderDoc();
+    if (!doc) {
+      renderStudy();
+      return;
+    }
+
+    if (!world.reader || typeof world.reader !== "object") {
+      world.reader = { docRefId: doc.id, progress: "0%", annotationsByDoc: {} };
+    }
+    if (!world.reader.annotationsByDoc || typeof world.reader.annotationsByDoc !== "object") {
+      world.reader.annotationsByDoc = {};
+    }
+    world.reader.docRefId = doc.id;
+
+    // 空壳模式下不生成批注，阅读器保持纯文本
+    if (isShellMode(card)) {
+      state.statusHints.reader = "空壳模式：阅读器保持纯文本，不生成角色批注。";
+      renderStudy();
+      return;
+    }
+
+    const existing = world.reader.annotationsByDoc[doc.id];
+    if (!forceRegenerate && Array.isArray(existing) && existing.length > 0) {
+      state.statusHints.reader = `已加载「${card.name}」的 ${existing.length} 条批注（默认折叠，点 ✏️ 展开）。`;
+      renderStudy();
+      return;
+    }
+
     if (state.generating.reader) return;
     state.generating.reader = true;
+    state.statusHints.reader = `正在以「${card.name}」视角生成本章批注…`;
     renderStudy();
 
-    const userPrompt = buildUserPromptForApp("reader", { focus: focusHint });
-    const { rawOutput } = await callUnifiedEngine("reader", userPrompt, (activeCard) =>
-      generateFallbackReader(activeCard, focusHint)
+    const paragraphs = splitDocIntoParagraphs(doc.content);
+    const userPrompt = buildUserPromptForApp("reader", { paragraphs });
+    const { rawOutput, usedRemote } = await callUnifiedEngine("reader", userPrompt, (activeCard) =>
+      JSON.stringify(generateFallbackParagraphAnnotations(activeCard, paragraphs))
     );
-    const parsed = parsePhoneReaderXml(rawOutput);
-    const world = getActiveWorld();
-    if (!world.reader) world.reader = { docRefId: "media_d0", progress: "0%", highlights: [] };
 
-    const activeDocId = state.uploadedDocIds.reader || world.reader.docRefId || "media_d0";
-    world.reader.docRefId = activeDocId;
-    world.reader.progress = "78%";
-    world.reader.highlights.unshift({
-      id: `r-${Date.now()}`,
-      quote: (parsed && parsed.quote) || "（未提取到指定片段）",
-      comment: (parsed && parsed.comment) || rawOutput.trim()
-    });
+    let parsedArray = null;
+    try {
+      const jsonMatch = String(rawOutput || "").match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        parsedArray = JSON.parse(jsonMatch[0]);
+      }
+    } catch (err) {
+      console.warn("[Elowen][ReaderAnnotation] 模型返回非合法 JSON，回退本地批注生成:", err);
+    }
+
+    let validAnnotations = validateAndSampleAnnotations(parsedArray, paragraphs);
+    if (validAnnotations.length === 0) {
+      validAnnotations = validateAndSampleAnnotations(
+        generateFallbackParagraphAnnotations(card, paragraphs),
+        paragraphs
+      );
+    }
+
+    world.reader.annotationsByDoc[doc.id] = validAnnotations;
     saveActiveWorld();
-    recordAppActivity("reader", `批注：${world.reader.highlights[0].comment}`);
+
+    if (validAnnotations.length > 0) {
+      recordAppActivity("reader", `批注《${doc.name}》：${validAnnotations[0].comment}`);
+    }
     state.generating.reader = false;
-    state.statusHints.reader = "批注与阅读进度已保存至当前卡 world.reader";
+    state.statusHints.reader = usedRemote
+      ? `已生成 ${validAnnotations.length} 条批注（点段落末尾 ✏️ 展开）`
+      : `已生成 ${validAnnotations.length} 条角色批注（默认折叠，点 ✏️ 展开）`;
     renderStudy();
+  }
+
+  function renderParagraphWithHighlights(paragraphText, annotationsForParagraph) {
+    if (!annotationsForParagraph || annotationsForParagraph.length === 0) {
+      return escapeHtml(paragraphText);
+    }
+
+    // 收集该段内所有逐字匹配到的非重叠区间 [start, end]
+    const ranges = [];
+    annotationsForParagraph.forEach((ann) => {
+      const idx = paragraphText.indexOf(ann.quote);
+      if (idx === -1) return;
+      const end = idx + ann.quote.length;
+      const overlaps = ranges.some((r) => !(end <= r.start || idx >= r.end));
+      if (!overlaps) {
+        ranges.push({ start: idx, end });
+      }
+    });
+
+    if (ranges.length === 0) {
+      return escapeHtml(paragraphText);
+    }
+
+    ranges.sort((a, b) => a.start - b.start);
+    let html = "";
+    let cursor = 0;
+    ranges.forEach((r) => {
+      if (r.start > cursor) {
+        html += escapeHtml(paragraphText.slice(cursor, r.start));
+      }
+      html += `<span class="annotated-text">${escapeHtml(paragraphText.slice(r.start, r.end))}</span>`;
+      cursor = r.end;
+    });
+    if (cursor < paragraphText.length) {
+      html += escapeHtml(paragraphText.slice(cursor));
+    }
+    return html;
   }
 
   function renderStudy() {
+    const studyBody = document.getElementById("study-body");
+    if (!studyBody) return;
+    const prevScrollTop = studyBody.scrollTop;
+
     const card = getActiveCard();
     const world = getActiveWorld();
-    const readerState = world.reader || { docRefId: "media_d0", progress: "68%", highlights: [] };
-    const activeDocId = state.uploadedDocIds.reader || readerState.docRefId;
-    const doc = mediaLibrary.docs.find((d) => d.id === activeDocId) || mediaLibrary.docs[0];
     const shell = isShellMode(card);
+    const doc = getCurrentReaderDoc();
+    const paragraphs = doc ? splitDocIntoParagraphs(doc.content) : [];
+    const docAnnotations = (!shell && doc && world.reader && world.reader.annotationsByDoc && world.reader.annotationsByDoc[doc.id]) || [];
 
-    document.getElementById("study-body").innerHTML = `
+    // 按 paragraph_index 分组
+    const annsByPara = new Map();
+    if (!shell) {
+      docAnnotations.forEach((ann) => {
+        if (!annsByPara.has(ann.paragraph_index)) {
+          annsByPara.set(ann.paragraph_index, []);
+        }
+        annsByPara.get(ann.paragraph_index).push(ann);
+      });
+    }
+
+    studyBody.innerHTML = `
       <div class="note-gen-bar">
         <div class="note-gen-top">
-          <span class="gen-status-pill ${shell ? "is-shell" : ""}">${escapeHtml(shell ? "空壳模式" : `当前世界：${card.name}`)}</span>
-          <span class="note-gen-hint">进度 ${escapeHtml(readerState.progress || "68%")}</span>
-        </div>
-        <div class="note-gen-row">
-          <input type="text" id="reader-focus-input" placeholder="可选批注角度（如：人物动机 / 核心概念）" />
-          <button class="send-btn" id="reader-generate-btn" type="button" ${state.generating.reader ? "disabled" : ""}>
-            ${state.generating.reader ? "批注中" : "生成批注"}
+          <span class="gen-status-pill ${shell ? "is-shell" : ""}">${escapeHtml(shell ? "空壳模式（纯文本）" : `批注视角：${card.name}`)}</span>
+          <button class="pill-btn" id="reader-regen-btn" type="button" ${shell || state.generating.reader ? "disabled" : ""}>
+            ${state.generating.reader ? "生成中…" : "重生成批注"}
           </button>
         </div>
-        <div class="upload-strip">
-          <label class="upload-label-btn" for="reader-file-input">上传 .txt / .md（存入媒体库）
+        <div class="upload-strip" style="padding-top:0;border-top:none;">
+          <label class="upload-label-btn" for="reader-file-input">上传书籍 .txt / .md
             <input class="upload-file-input" id="reader-file-input" type="file" accept=".txt,.md,text/plain,text/markdown" />
           </label>
-          <span class="note-gen-hint">设备文档 ${mediaLibrary.docs.length} 份</span>
+          <span class="note-gen-hint">${shell ? "挂载角色后生成批注" : `本篇批注 ${docAnnotations.length} 条`}</span>
         </div>
-        <div class="note-gen-hint">${escapeHtml(state.statusHints.reader || "文档本体存设备 mediaLibrary.docs，批注与进度按卡存在 world.reader。")}</div>
+        <div class="note-gen-hint">${escapeHtml(state.statusHints.reader || (shell ? "空壳模式下阅读器保持纯文本。" : "带虚线原文支持点击段末 ✏️ 展开/收起批注。"))}</div>
       </div>
 
-      ${doc ? `<div class="uploaded-file-card"><div class="uploaded-file-head"><span>当前阅读：${escapeHtml(doc.name)}</span><span>${doc.content.length} 字符</span></div><div class="uploaded-file-preview">${escapeHtml(doc.content)}</div></div>` : ""}
+      <div class="reader-books-strip" id="reader-books-strip">
+        ${mediaLibrary.docs
+          .map(
+            (d) => `
+          <button class="reader-book-chip ${doc && d.id === doc.id ? "is-active" : ""}" data-book-id="${escapeAttr(d.id)}" type="button">
+            ${escapeHtml(d.name)}
+          </button>`
+          )
+          .join("")}
+      </div>
 
-      <div class="section-title">当前卡划线与批注 (${(readerState.highlights || []).length})</div>
-      ${(readerState.highlights || [])
-        .map(
-          (item) => `
-        <div class="reader-highlight-card">
-          <div class="reader-doc-label">${escapeHtml(doc ? doc.name : "阅读文档")}</div>
-          <div class="reader-quote">${escapeHtml(item.quote || "")}</div>
-          <div class="reader-comment">${escapeHtml(item.comment || "")}</div>
-        </div>`
-        )
-        .join("")}
+      ${
+        doc
+          ? `<div class="reader-paper">
+              <div class="reader-paper-head">
+                <strong>${escapeHtml(doc.name)}</strong>
+                <span>${paragraphs.length} 段</span>
+              </div>
+              ${paragraphs
+                .map((p) => {
+                  const pAnns = annsByPara.get(p.index) || [];
+                  const hasAnn = !shell && pAnns.length > 0;
+                  const isExpanded = hasAnn && state.expandedAnnotationParagraphs.has(p.index);
+                  const paraInnerHtml = hasAnn
+                    ? `${renderParagraphWithHighlights(p.text, pAnns)}<button class="annotation-toggle" data-toggle-p="${p.index}" type="button" aria-expanded="${isExpanded ? "true" : "false"}" title="展开/收起批注">✏️</button>`
+                    : escapeHtml(p.text);
+
+                  const drawerHtml = isExpanded
+                    ? `<div class="annotation-drawer">
+                        ${pAnns
+                          .map(
+                            (a) => `
+                          <div class="annotation-item">
+                            <div class="annotation-quote-ref">「${escapeHtml(a.quote)}」</div>
+                            <div class="annotation-comment">${escapeHtml(a.comment)}</div>
+                          </div>`
+                          )
+                          .join("")}
+                      </div>`
+                    : "";
+
+                  return `
+                    <div class="reader-paragraph-block" data-p-index="${p.index}">
+                      <p class="reader-paragraph-text">${paraInnerHtml}</p>
+                      ${drawerHtml}
+                    </div>`;
+                })
+                .join("")}
+            </div>`
+          : `<div class="detail-panel">暂无可读文档，请上传 .txt 或 .md 文件。</div>`
+      }
     `;
 
-    document.getElementById("reader-generate-btn").addEventListener("click", () => {
-      requestGeneratedReader(document.getElementById("reader-focus-input").value);
+    studyBody.scrollTop = prevScrollTop;
+
+    document.getElementById("reader-regen-btn").addEventListener("click", () => {
+      state.expandedAnnotationParagraphs.clear();
+      openActiveBookInReader(true);
     });
-    document.getElementById("reader-focus-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") requestGeneratedReader(e.target.value);
-    });
+
     document.getElementById("reader-file-input").addEventListener("change", (e) => {
       const f = e.target.files && e.target.files[0];
+      if (!f) return;
       ingestTextDocToMediaLibrary(f, "reader", (d) => {
         if (d) {
           world.reader.docRefId = d.id;
           saveActiveWorld();
-          state.statusHints.reader = `已将 ${d.name} 存入设备媒体库并关联到当前阅读。`;
+          state.expandedAnnotationParagraphs.clear();
+          openActiveBookInReader(false);
+        }
+      });
+    });
+
+    document.getElementById("reader-books-strip").addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-book-id]");
+      if (!chip) return;
+      const nextDocId = chip.getAttribute("data-book-id");
+      state.uploadedDocIds.reader = nextDocId;
+      world.reader.docRefId = nextDocId;
+      saveActiveWorld();
+      state.expandedAnnotationParagraphs.clear();
+      openActiveBookInReader(false);
+    });
+
+    studyBody.querySelectorAll(".annotation-toggle").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pIdx = Number(btn.getAttribute("data-toggle-p"));
+        if (state.expandedAnnotationParagraphs.has(pIdx)) {
+          state.expandedAnnotationParagraphs.delete(pIdx);
+        } else {
+          state.expandedAnnotationParagraphs.add(pIdx);
         }
         renderStudy();
       });
     });
   }
 
-  /* -------------------- 19. 相册 App（设备 mediaLibrary.photos + world.photoAnnotations 痕迹） -------------------- */
+  /* -------------------- 21. 相册 App -------------------- */
   function renderGallery() {
     const headerActions = document.getElementById("gallery-header-actions");
     if (headerActions) {
@@ -3005,7 +3248,7 @@
     showPage("page-gallery-detail", true);
   });
 
-  /* -------------------- 20. 日历 App（现实日期 + 当前卡 world.schedule + .ics 导入导出） -------------------- */
+  /* -------------------- 22. 日历与文件 App -------------------- */
   function renderCalendar() {
     const headerActions = document.getElementById("calendar-header-actions");
     if (headerActions) {
@@ -3055,7 +3298,6 @@
     document.getElementById("cal-open-editor-btn").addEventListener("click", openScheduleModal);
   }
 
-  /* -------------------- 21. 文件 App（展示设备级 mediaLibrary.docs，跨卡不丢） -------------------- */
   function renderFilesApp() {
     const box = document.getElementById("files-list");
     if (!box) return;
@@ -3073,7 +3315,7 @@
       .join("");
   }
 
-  /* -------------------- 22. CHAR / 设置页（唯一世界切换入口） -------------------- */
+  /* -------------------- 23. CHAR / 设置页（唯一世界切换入口） -------------------- */
   let settingsFeedback = "";
   let draftCardOverride = null;
 
@@ -3314,7 +3556,7 @@
     });
   }
 
-  /* -------------------- 23. 其余静态应用保留 -------------------- */
+  /* -------------------- 24. 其余静态应用保留 -------------------- */
   const momentsData = [
     {
       id: "m1", author: "Elowen", time: "25分钟前",
@@ -3415,7 +3657,7 @@
     document.getElementById("games-list").innerHTML = `<button class="list-card" data-placeholder="if-branch" type="button"><span class="card-main"><div class="card-title">五子棋 · 对弈棋盘</div><div class="card-sub">预留黑白棋局扩展入口</div></span><span class="card-meta">扩展</span></button>`;
   }
 
-  /* -------------------- 24. 工具函数与启动 -------------------- */
+  /* -------------------- 25. 工具函数与启动 -------------------- */
   function escapeHtml(str) {
     return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
@@ -3434,7 +3676,8 @@
     selectExistingCardById,
     parseCharacterCard,
     buildSystemPrompt,
-    buildUserPromptForApp
+    buildUserPromptForApp,
+    splitDocIntoParagraphs
   };
 
   setupDesktopInteractions();
