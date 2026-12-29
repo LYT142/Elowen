@@ -17,6 +17,7 @@
   --text-muted: #66666e;
   --mono-white: #ffffff;
   --mono-black: #000000;
+  --world-accent: #e4e4e7;
   --radius-phone: 48px;
   --radius-screen: 38px;
   --radius-card: 16px;
@@ -115,6 +116,17 @@ button {
   display: flex;
   flex-direction: column;
   border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* 世界主题字体倾向 */
+.phone-screen.font-serif {
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+}
+.phone-screen.font-mono {
+  font-family: "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+.phone-screen.font-sans {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Noto Sans SC", sans-serif;
 }
 
 /* ==================== 状态栏与刘海 ==================== */
@@ -307,6 +319,7 @@ button {
 .desktop-widget {
   background: linear-gradient(155deg, #161619 0%, #0d0d0f 100%);
   border: 1px solid var(--border-subtle);
+  border-top: 2px solid var(--world-accent);
   border-radius: 20px;
   padding: 14px 16px;
   margin-bottom: 16px;
@@ -324,7 +337,7 @@ button {
   font-size: 10px;
   letter-spacing: 0.14em;
   color: var(--text-primary);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--world-accent);
   padding: 2px 7px;
   border-radius: 99px;
 }
@@ -347,6 +360,15 @@ button {
   font-size: 11px;
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+.world-notify-bar {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.45;
 }
 
 .app-grid {
@@ -384,7 +406,7 @@ button {
 }
 
 .app-tile:hover .app-icon {
-  border-color: rgba(255, 255, 255, 0.35);
+  border-color: var(--world-accent);
 }
 
 .app-label {
@@ -721,7 +743,7 @@ button {
   border: 2px solid #ffffff;
 }
 
-/* 16. 设置 */
+/* 16. 设置 / CHAR 切换入口 */
 .icon-settings .gear {
   width: 22px;
   height: 22px;
@@ -889,6 +911,19 @@ button {
   color: var(--text-muted);
   text-align: right;
   flex-shrink: 0;
+}
+
+.unread-badge {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--world-accent);
+  color: #09090b;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+  margin-top: 4px;
 }
 
 .avatar-mono {
@@ -1393,7 +1428,7 @@ button {
 }
 .weather-temp { font-size: 44px; font-weight: 200; }
 .weather-desc { font-size: 13px; color: var(--text-secondary); margin: 4px 0; }
-.weather-note { font-size: 11px; color: var(--text-muted); }
+.weather-note { font-size: 11px; color: var(--text-muted); line-height: 1.5; }
 
 .clock-face-card {
   background: var(--bg-surface);
@@ -1519,7 +1554,51 @@ button {
 .placeholder-box p { font-size: 12px; line-height: 1.65; color: var(--text-secondary); margin-bottom: 14px; }
 .placeholder-meta-list { text-align: left; }
 
-/* ==================== 人格挂载与四端生成面板 ==================== */
+/* ==================== CHAR 世界切换入口与四端生成面板 ==================== */
+.char-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.char-archive-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  background: var(--bg-screen);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+}
+.char-archive-item.is-current {
+  border-color: var(--world-accent);
+  background: var(--bg-elevated);
+}
+.char-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255,255,255,0.3);
+}
+.char-archive-meta {
+  flex: 1;
+  min-width: 0;
+}
+.char-archive-meta strong {
+  display: block;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.char-archive-meta span {
+  display: block;
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .persona-panel {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -1548,12 +1627,13 @@ button {
   border-radius: 99px;
   font-size: 10px;
   letter-spacing: 0.04em;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--world-accent);
   color: var(--text-primary);
   background: var(--bg-elevated);
 }
 .gen-status-pill.is-shell {
   border-style: dashed;
+  border-color: var(--border-strong);
   color: var(--text-muted);
 }
 
@@ -1647,12 +1727,6 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.gen-btn-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .note-gen-row {
@@ -1779,7 +1853,7 @@ button {
   line-height: 1.6;
   color: var(--text-secondary);
   padding: 8px 10px;
-  border-left: 2px solid var(--mono-white);
+  border-left: 2px solid var(--world-accent);
   background: var(--bg-screen);
   border-radius: 0 8px 8px 0;
   margin-bottom: 8px;
