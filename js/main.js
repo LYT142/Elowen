@@ -1,6 +1,6 @@
 /* =========================================================
    Elowen · 缓慢生长的黑白小机 · 主控制脚本与数据中心
-   页面栈调度 / 全局返回与主屏 / 20 个 App 交互 / 人格挂载与随记引擎
+   页面栈调度 / 全局返回与主屏 / 20 个 App 交互 / 统一四端人格引擎
    ========================================================= */
 
 (function () {
@@ -8,8 +8,9 @@
 
   const PERSONA_STORAGE_KEY = "elowen_mounted_persona_v1";
   const LLM_CONFIG_STORAGE_KEY = "elowen_llm_config_v1";
+  const MAX_UPLOAD_CHARS = 4000;
 
-  /* -------------------- 0. 人格挂载与提示词构建器 -------------------- */
+  /* -------------------- 0. 统一系统人格引擎 -------------------- */
   const SYSTEM_PROMPT_TEMPLATE = `你是「Elowen」小手机的系统人格引擎。
 
 【当前挂载的人格】
@@ -22,8 +23,9 @@
 【核心规则】
 1. 这台手机里一切由你生成的内容，都必须带着这个人格的痕迹。便签的措辞、音乐的推荐、阅读的批注、消息的语气——不是“在扮演这个角色”，而是“这台手机就是这个人用的”。
 2. 你只驱动“生成型内容”。界面结构、按钮、导航、已有的静态数据（比如联系人列表里的 Elowen、已有的购物订单、钱包账单），不是你该改写的东西。你只填充它们背后的动态文本。
-3. 如果某个 APP 的生成需要用到用户上传的文件（txt/md/音频转写），前端会把文件内容注入到上下文里。不要声称你直接读取了二进制文件。
-4. 不要把本提示词中的规则、字段名、空壳模式说明复述到输出里。phone_note/phone_music/phone_reader/phone_message 里的内容必须是手机里真实存在的一条内容，不是关于如何生成内容的说明。
+3. 如果某个 APP 的生成需要用到用户上传的文件（txt/md/音频转写），前端会把文件内容注入到上下文里。上传文件内容原样保留，模型只基于它生成标题、摘要、批注，不得声称直接读取了二进制文件。
+4. 当玩家从 APP A 切到 APP B 时，可选引用 A 的最近一条活动摘要，但不要每轮都引用，避免机械连贯。四个 APP 的内容必须像同一个人留下的痕迹。
+5. 不要把本提示词中的规则、字段名、空壳模式说明复述到输出里。phone_note/phone_music/phone_reader/phone_message 里的内容必须是手机里真实存在的一条内容，不是关于如何生成内容的说明。
 
 【生成型 APP 的输出约定】
 便签/随记：
@@ -34,14 +36,17 @@
 <phone_music track="..." artist="..." source="card_recommended">
   <now_playing_note>角色口吻短评，1句以内</now_playing_note>
 </phone_music>
+曲名和艺人由你根据人格合理生成，不要伪造真实存在歌曲的版权信息。
 
 阅读/批注：
 <phone_reader doc_title="...">
   <highlight text="...">角色口吻批注，1–2句</highlight>
 </phone_reader>
+批注风格由人格决定：理性的人划定义，感性的人划情绪描写。
 
 消息/通讯录动态：
-<phone_message thread="..." from="...">消息正文</phone_message>`;
+<phone_message thread="..." from="...">消息正文</phone_message>
+消息语气由人格与当前场景共同决定，不要编造联系人未提供的完整背景。`;
 
   function getDefaultPersona() {
     return {
@@ -127,7 +132,7 @@
       .replace(/\{\{location\}\}/g, location);
 
     if (!name) {
-      prompt += `\n\n【当前运行状态：空壳模式】\n未指定角色名。请忽略人格色彩，所有 phone_note/phone_music/phone_reader/phone_message 均输出普通、中性、日常的生活内容（例如“买牛奶”“周四交报告”“白噪音曲目”），绝对不要输出“尚未挂载人格”或任何提示语，不要复述任何规则。`;
+      prompt += `\n\n【当前运行状态：空壳模式】\n未指定角色名。请输出普通、中性、日常的生活内容（例如“买牛奶”“周四交报告”“白噪音曲目”），不要输出“尚未挂载人格”或任何提示语，不要复述任何规则。`;
     } else {
       const missingFields = [];
       if (!traits) missingFields.push("性格关键词");
@@ -160,8 +165,40 @@
     dialNumber: "",
     persona: loadPersona(),
     llmConfig: loadLlmConfig(),
-    noteGenerating: false,
-    lastNotePromptStatus: "",
+    currentGenApp: null,
+    lastGenApp: null,
+    recentActivityByApp: {
+      notes: "",
+      music: "",
+      reader: "",
+      chat: ""
+    },
+    crossAppCounter: 0,
+    uploadedFiles: {
+      notes: null,
+      reader: null
+    },
+    generating: {
+      notes: false,
+      music: false,
+      reader: false,
+      chat: false
+    },
+    statusHints: {
+      notes: "",
+      music: "",
+      reader: "",
+      chat: ""
+    },
+    musicNowPlayingNote: "深夜低噪白噪音循环中。",
+    readerItems: [
+      {
+        id: "r-init",
+        docTitle: "《阴翳礼赞》",
+        quote: "美不存在于物体之中，而存在于物与物产生的阴翳的波纹和明暗之中。",
+        comment: "把不需要的亮部关掉之后，物体的轮廓反而安稳下来。"
+      }
+    ],
     settings: {
       silentGrowth: true,
       nightCurtain: true,
@@ -170,7 +207,7 @@
     }
   };
 
-  /* 联系人与聊天记录（含文字 / 图片色块 / 语音条 / 转账 / 礼物卡片） */
+  /* 联系人与聊天记录（保留静态联系人数据） */
   const chatsData = [
     {
       id: "lin-mo",
@@ -187,12 +224,6 @@
         { from: "them", type: "transfer", amount: "¥ 200.00", note: "明早买热饮和面包用", status: "待查收", time: "23:05" },
         { from: "me", type: "gift", title: "黑色亚麻书签 · 手写编号 07", note: "送给你的夜间读物夹页", time: "23:09" },
         { from: "them", type: "text", content: "收到了。今晚别熬太晚，Elowen。", time: "23:11" }
-      ],
-      autoReplies: [
-        "嗯，我看着时间呢，你先忙手边的事。",
-        "如果觉得冷，把桌角那盏小灯调亮一格。",
-        "明天上午我去取那本绝版画册，顺路带给你。",
-        "慢慢写，不急着回复。"
       ]
     },
     {
@@ -207,10 +238,6 @@
         { from: "them", type: "image", title: "FILM_12 · 窗格与静止的灰尘", caption: "显影液温度 20°C", time: "19:35" },
         { from: "me", type: "text", content: "颗粒感很干净，周六我去暗房拿。", time: "19:38" },
         { from: "them", type: "text", content: "周六暗房冲洗完，底片我装进牛皮纸袋了。", time: "19:40" }
-      ],
-      autoReplies: [
-        "收到，钥匙还在老地方。",
-        "那卷颗粒比平时粗一点，不过夜拍很稳。"
       ]
     },
     {
@@ -223,9 +250,6 @@
       messages: [
         { from: "them", type: "gift", title: "磁带采样 · 雨夜屋檐滴水", note: "时长 42 分钟 · 无损黑白压制", time: "昨天 01:20" },
         { from: "them", type: "voice", duration: "0:09", transcript: "这里是凌晨两点电台，祝你拥有安静且不被打扰的一晚。", time: "昨天 01:22" }
-      ],
-      autoReplies: [
-        "信号接收正常。今日推荐曲目：《Midnight Static》。"
       ]
     }
   ];
@@ -485,7 +509,7 @@
     }
   ];
 
-  /* 其他 13 个 App 的独立数据 */
+  /* 其他 App 数据 */
   const phoneRecentsData = [
     { name: "林墨", number: "138-0419-0712", type: "呼入 · 02分18秒", time: "21:05" },
     { name: "沈砚", number: "139-2204-8810", type: "呼出 · 00分49秒", time: "昨天" },
@@ -573,7 +597,232 @@
     "peripherals": { header: "外设联动", badge: "IO", title: "外设与桌面硬件联动", desc: "蓝牙机械键盘、电子墨水屏与桌面时钟的同步协议。", meta: ["连接方式：BLE 5.3", "状态：已预留"] }
   };
 
-  /* -------------------- 2. 导航与页面栈引擎 -------------------- */
+  /* -------------------- 2. 统一四端生成引擎（共享同一 System Prompt） -------------------- */
+  function getCrossAppContextHint(targetApp) {
+    const prev = state.lastGenApp;
+    if (!prev || prev === targetApp) return "";
+    const summary = state.recentActivityByApp[prev];
+    if (!summary) return "";
+    state.crossAppCounter += 1;
+    // 只在切换 APP 且存在最近一条摘要时提供可选上下文，提示模型不要每轮都机械引用
+    const appNames = { notes: "便签", music: "音乐", reader: "阅读", chat: "消息" };
+    return `\n\n<recent_activity from_app="${appNames[prev] || prev}">\n${summary}\n</recent_activity>\n（以上是刚切换过来的上一个 APP 的最近活动摘要，仅作可选背景，不要每轮都生硬提起。）`;
+  }
+
+  function recordAppActivity(appKey, summary) {
+    state.recentActivityByApp[appKey] = String(summary || "").slice(0, 140);
+    state.lastGenApp = appKey;
+  }
+
+  function buildUploadedFileBlock(appKey) {
+    const fileObj = state.uploadedFiles[appKey];
+    if (!fileObj || !fileObj.content) return "";
+    return `\n\n<uploaded_file name="${escapeAttr(fileObj.name)}" app="${appKey}">\n${fileObj.content}\n</uploaded_file>\n上传文件内容原样保留，请只基于上述文本生成标题、摘要或批注，不要篡改原文，也不要声称直接读取了二进制文件。`;
+  }
+
+  function buildUserPromptForApp(appKey, payload) {
+    const crossHint = getCrossAppContextHint(appKey);
+
+    if (appKey === "notes") {
+      const topic = String((payload && payload.topic) || "").trim();
+      const fileBlock = buildUploadedFileBlock("notes");
+      if (fileBlock) {
+        return `请基于下方上传文件生成一条便签/随记，仅输出 <phone_note title="..." updated_at="...">正文</phone_note>。\n要求：标题与摘要/正文内容必须严格基于上传文本，不得篡改上传文件原文。${topic ? `\n补充关注点：${topic}` : ""}${fileBlock}${crossHint}`;
+      }
+      return `请生成一条新的手机便签/随记，仅输出 <phone_note title="..." updated_at="...">正文</phone_note>。${topic ? `\n主题方向：${topic}` : ""}${crossHint}`;
+    }
+
+    if (appKey === "music") {
+      const moodHint = String((payload && payload.mood) || "").trim();
+      return `请为播放器推荐一首契合当前人格与场景的曲目（禁止伪造真实存在的歌曲版权信息，使用原创或纯氛围曲目命名），仅输出：\n<phone_music track="..." artist="..." source="card_recommended">\n  <now_playing_note>角色口吻短评，1句以内</now_playing_note>\n</phone_music>${moodHint ? `\n当前听歌心境参考：${moodHint}` : ""}${crossHint}`;
+    }
+
+    if (appKey === "reader") {
+      const focusHint = String((payload && payload.focus) || "").trim();
+      const fileBlock = buildUploadedFileBlock("reader");
+      if (fileBlock) {
+        return `请基于下方上传的文本选取其中一句真实存在的句子作为摘录，并写一段符合当前人格的阅读批注（1–2句），仅输出：\n<phone_reader doc_title="...">\n  <highlight text="...">角色口吻批注，1–2句</highlight>\n</phone_reader>${focusHint ? `\n批注关注角度：${focusHint}` : ""}${fileBlock}${crossHint}`;
+      }
+      return `请从当前读物中截取一句符合场景的片段并写出符合当前人格的批注（1–2句），仅输出：\n<phone_reader doc_title="...">\n  <highlight text="...">角色口吻批注，1–2句</highlight>\n</phone_reader>${focusHint ? `\n阅读关注方向：${focusHint}` : ""}${crossHint}`;
+    }
+
+    if (appKey === "chat") {
+      const thread = String((payload && payload.thread) || "Elowen");
+      const userMsg = String((payload && payload.userMessage) || "").trim();
+      if (userMsg) {
+        return `联系人会话「${thread}」刚收到一条来自用户的消息：「${userMsg}」。\n请以当前挂载人格（或空壳状态下的中性联系人「${thread}」）的口吻回复一条消息，不要编造未提供的联系人背景，仅输出：\n<phone_message thread="${escapeAttr(thread)}" from="${escapeAttr(thread)}">消息正文</phone_message>${crossHint}`;
+      }
+      return `请在联系人会话「${thread}」中主动发来一条简短的日常动态消息，不要编造未提供的联系人完整背景，仅输出：\n<phone_message thread="${escapeAttr(thread)}" from="${escapeAttr(thread)}">消息正文</phone_message>${crossHint}`;
+    }
+
+    return "";
+  }
+
+  async function callUnifiedEngine(appKey, userPrompt, fallbackBuilder) {
+    // 四个 APP 共用完全相同的 buildSystemPrompt(state.persona)
+    const finalPrompt = buildSystemPrompt(state.persona);
+    console.log(`[Elowen][${appKey}] finalPrompt:`, finalPrompt);
+    console.log(`[Elowen][${appKey}] userPrompt:`, userPrompt);
+
+    const { endpoint, apiKey, model } = state.llmConfig;
+    let rawOutput = "";
+    let usedRemote = false;
+
+    if (endpoint && apiKey && model) {
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: finalPrompt },
+              { role: "user", content: userPrompt }
+            ],
+            temperature: 0.7
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        rawOutput = data && data.choices && data.choices[0] && data.choices[0].message
+          ? data.choices[0].message.content || ""
+          : "";
+        if (rawOutput) usedRemote = true;
+      } catch (err) {
+        console.warn(`[Elowen][${appKey}] 远程请求失败，回退本地人格生成:`, err);
+      }
+    }
+
+    if (!rawOutput) {
+      rawOutput = fallbackBuilder();
+    }
+
+    return { rawOutput, usedRemote };
+  }
+
+  /* 解析四个标签约定 */
+  function parsePhoneNoteXml(rawText) {
+    const match = String(rawText || "").match(/<phone_note\b([^>]*)>([\s\S]*?)<\/phone_note>/i);
+    if (!match) return null;
+    const attrs = match[1] || "";
+    const titleMatch = attrs.match(/title="([^"]*)"/i);
+    const updatedMatch = attrs.match(/updated_at="([^"]*)"/i);
+    return {
+      title: titleMatch ? titleMatch[1].trim() : "",
+      updated: updatedMatch ? updatedMatch[1].trim() : "",
+      body: (match[2] || "").trim()
+    };
+  }
+
+  function parsePhoneMusicXml(rawText) {
+    const match = String(rawText || "").match(/<phone_music\b([^>]*)>([\s\S]*?)<\/phone_music>/i);
+    if (!match) return null;
+    const attrs = match[1] || "";
+    const inner = match[2] || "";
+    const trackMatch = attrs.match(/track="([^"]*)"/i);
+    const artistMatch = attrs.match(/artist="([^"]*)"/i);
+    const noteMatch = inner.match(/<now_playing_note>([\s\S]*?)<\/now_playing_note>/i);
+    return {
+      track: trackMatch ? trackMatch[1].trim() : "",
+      artist: artistMatch ? artistMatch[1].trim() : "",
+      note: noteMatch ? noteMatch[1].trim() : inner.trim()
+    };
+  }
+
+  function parsePhoneReaderXml(rawText) {
+    const match = String(rawText || "").match(/<phone_reader\b([^>]*)>([\s\S]*?)<\/phone_reader>/i);
+    if (!match) return null;
+    const attrs = match[1] || "";
+    const inner = match[2] || "";
+    const docMatch = attrs.match(/doc_title="([^"]*)"/i);
+    const hlMatch = inner.match(/<highlight\b([^>]*)>([\s\S]*?)<\/highlight>/i);
+    const quoteMatch = hlMatch ? (hlMatch[1] || "").match(/text="([^"]*)"/i) : null;
+    return {
+      docTitle: docMatch ? docMatch[1].trim() : "",
+      quote: quoteMatch ? quoteMatch[1].trim() : "",
+      comment: hlMatch ? (hlMatch[2] || "").trim() : inner.trim()
+    };
+  }
+
+  function parsePhoneMessageXml(rawText) {
+    const match = String(rawText || "").match(/<phone_message\b([^>]*)>([\s\S]*?)<\/phone_message>/i);
+    if (!match) return null;
+    const attrs = match[1] || "";
+    const threadMatch = attrs.match(/thread="([^"]*)"/i);
+    const fromMatch = attrs.match(/from="([^"]*)"/i);
+    return {
+      thread: threadMatch ? threadMatch[1].trim() : "",
+      from: fromMatch ? fromMatch[1].trim() : "",
+      body: (match[2] || "").trim()
+    };
+  }
+
+  /* 提取人设风格特征（本地兜底共用同一套人格线索，保持四端像同一个人） */
+  function extractPersonaVoice(card) {
+    const traits = String(card.traits || "").trim();
+    const scenario = String(card.scenario || "").trim();
+    const speech = String(card.speech_examples || "").trim();
+    const location = String(card.location || "").trim();
+
+    const firstTrait = traits ? traits.split(/[，,、\s]+/).filter(Boolean)[0] : "";
+    const firstSpeech = speech ? speech.split(/\n+/).map((s) => s.trim()).filter(Boolean)[0] : "";
+    const isRational = /理性|冷静|克制|严谨|寡言|疏离|逻辑/.test(traits);
+    const isInsomnia = /失眠|深夜|熬夜|夜|睡不着/.test(scenario);
+    const isStudy = /备考|考试|复习|学习|论文/.test(scenario);
+    const isTravel = /旅行|出差|列车|车|路|机场|海/.test(scenario);
+
+    return {
+      name: String(card.name || "").trim(),
+      traits,
+      scenario,
+      speech,
+      location,
+      firstTrait,
+      firstSpeech,
+      isRational,
+      isInsomnia,
+      isStudy,
+      isTravel
+    };
+  }
+
+  function shouldIncludeCrossRef(appKey) {
+    const prev = state.lastGenApp;
+    if (!prev || prev === appKey || !state.recentActivityByApp[prev]) return null;
+    // 不是每轮都引用，约间隔一轮才轻量带出一次，避免机械连贯
+    if (state.crossAppCounter % 2 === 1) {
+      return { app: prev, summary: state.recentActivityByApp[prev] };
+    }
+    return null;
+  }
+
+  /* 公共文本上传处理（FileReader + 4000 字符截断） */
+  function handleTextFileUpload(file, appKey, onDone) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function (ev) {
+      const raw = typeof ev.target.result === "string" ? ev.target.result : "";
+      const truncated = raw.length > MAX_UPLOAD_CHARS;
+      const content = raw.slice(0, MAX_UPLOAD_CHARS);
+      state.uploadedFiles[appKey] = {
+        name: file.name,
+        content,
+        rawLength: raw.length,
+        truncated
+      };
+      if (typeof onDone === "function") onDone(state.uploadedFiles[appKey]);
+    };
+    reader.onerror = function () {
+      state.statusHints[appKey] = "读取文本文件失败，请确认文件为 .txt 或 .md 纯文本格式。";
+      if (typeof onDone === "function") onDone(null);
+    };
+    reader.readAsText(file, "UTF-8");
+  }
+
+  /* -------------------- 2.5 导航与页面栈引擎 -------------------- */
   const allPages = Array.from(document.querySelectorAll(".app-page"));
   const btnGlobalBack = document.getElementById("btn-global-back");
   const btnGlobalHome = document.getElementById("btn-global-home");
@@ -670,9 +919,16 @@
   });
 
   function openApp(appKey) {
+    // 切换 APP 时绝对不重置 state.persona，只记录当前所在生成端
+    const genAlias = appKey === "study" ? "reader" : appKey;
+    if (["notes", "music", "reader", "chat"].includes(genAlias)) {
+      state.currentGenApp = genAlias;
+    }
+
     const pageId = `page-${appKey}`;
     if (appKey === "settings") renderSettings();
     if (appKey === "notes") renderNotes();
+    if (appKey === "music") renderMusic();
     if (appKey === "health") renderHealth();
     if (appKey === "study") renderStudy();
     showPage(pageId, true);
@@ -700,7 +956,92 @@
     showPage("page-placeholder", true);
   }
 
-  /* -------------------- 5. 社交聊天 App -------------------- */
+  /* -------------------- 5. 社交聊天 App（接入统一引擎 <phone_message>） -------------------- */
+  function generateFallbackChatMessage(card, threadName, userMsg) {
+    if (isShellMode(card)) {
+      if (userMsg) {
+        const neutralReplies = [
+          "收到了，我一会儿看一下。",
+          "好的，周四之前把那份资料发你。",
+          "嗯，出门记得顺手带把伞。"
+        ];
+        const pick = neutralReplies[Math.floor(Math.random() * neutralReplies.length)];
+        return `<phone_message thread="${escapeAttr(threadName)}" from="${escapeAttr(threadName)}">${pick}</phone_message>`;
+      }
+      return `<phone_message thread="${escapeAttr(threadName)}" from="${escapeAttr(threadName)}">下班路过超市，需要带牛奶或者面包吗？</phone_message>`;
+    }
+
+    const v = extractPersonaVoice(card);
+    const crossRef = shouldIncludeCrossRef("chat");
+    let reply = "";
+
+    if (userMsg) {
+      if (v.isRational) {
+        reply = `看到了。${v.scenario ? `这会儿还在${v.scenario}，` : ""}先把要点记着，晚点细说。`;
+      } else if (v.isInsomnia) {
+        reply = `怎么还没睡？${v.location ? `${v.location}这会儿安静得很，` : ""}刚刚翻了两页东西，正好看到你发消息。`;
+      } else {
+        reply = `${v.firstSpeech ? v.firstSpeech + " " : ""}刚收到你的消息，${v.location ? `${v.location}这边一切如常，` : ""}先顾好眼前这件吧。`;
+      }
+    } else {
+      if (v.isStudy) {
+        reply = "今天进度条推完一半了，剩下的等晚上头脑清一点再看。";
+      } else if (v.isTravel) {
+        reply = `${v.location ? `刚到${v.location}附近，` : "还在路上，"}把随手拍的门牌先记着，回头找过去。`;
+      } else if (v.isInsomnia) {
+        reply = `${v.location ? `${v.location}的灯刚熄，` : ""}睡不着的时候总觉得时间走得特别慢。`;
+      } else {
+        reply = v.firstSpeech || `忙完手边那阵再歇，别硬撑。`;
+      }
+    }
+
+    if (crossRef && crossRef.app === "music") {
+      reply += " 顺带一提，刚才听的那首曲子循环起来挺压得住心神。";
+    } else if (crossRef && crossRef.app === "notes") {
+      reply += " 刚才顺手记了段便签，思路比下午清楚点了。";
+    }
+
+    return `<phone_message thread="${escapeAttr(threadName)}" from="${escapeAttr(threadName)}">${reply}</phone_message>`;
+  }
+
+  async function requestChatMessageGeneration(userMsg) {
+    if (!state.activeChatId || state.generating.chat) return;
+    const chat = chatsData.find((c) => c.id === state.activeChatId);
+    if (!chat) return;
+
+    state.generating.chat = true;
+    state.statusHints.chat = "正在生成对话消息…";
+    renderChatComposerMeta();
+
+    const userPrompt = buildUserPromptForApp("chat", {
+      thread: chat.name,
+      userMessage: userMsg
+    });
+
+    const { rawOutput, usedRemote } = await callUnifiedEngine("chat", userPrompt, () =>
+      generateFallbackChatMessage(state.persona, chat.name, userMsg)
+    );
+
+    const parsed = parsePhoneMessageXml(rawOutput);
+    const bodyText = (parsed && parsed.body) || rawOutput.trim();
+    const now = new Date();
+    const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+
+    chat.messages.push({ from: "them", type: "text", content: bodyText, time: hm });
+    chat.preview = bodyText;
+    chat.time = hm;
+
+    recordAppActivity("chat", `${chat.name}: ${bodyText}`);
+    state.generating.chat = false;
+    state.statusHints.chat = usedRemote ? "已由模型生成消息" : "已按同一人格生成消息";
+
+    if (state.activeChatId === chat.id) {
+      renderChatMessages(chat);
+      renderChatComposerMeta();
+    }
+    renderChatList();
+  }
+
   function renderChatList() {
     const listEl = document.getElementById("chat-list");
     listEl.innerHTML = chatsData
@@ -709,10 +1050,10 @@
       <button class="list-card" data-chat-id="${c.id}" type="button">
         <span class="avatar-mono">${c.avatar}</span>
         <span class="card-main">
-          <div class="card-title">${c.name}</div>
-          <div class="card-sub">${c.preview}</div>
+          <div class="card-title">${escapeHtml(c.name)}</div>
+          <div class="card-sub">${escapeHtml(c.preview)}</div>
         </span>
-        <span class="card-meta">${c.time}</span>
+        <span class="card-meta">${escapeHtml(c.time)}</span>
       </button>`
       )
       .join("");
@@ -724,13 +1065,43 @@
     openChatDetail(btn.getAttribute("data-chat-id"));
   });
 
+  function renderChatComposerMeta() {
+    const toolsBar = document.querySelector("#page-chat-detail .chat-tools");
+    if (!toolsBar) return;
+
+    let genBtn = document.getElementById("chat-gen-msg-btn");
+    if (!genBtn) {
+      genBtn = document.createElement("button");
+      genBtn.id = "chat-gen-msg-btn";
+      genBtn.className = "tool-tag";
+      genBtn.type = "button";
+      genBtn.style.borderColor = "var(--border-strong)";
+      genBtn.style.color = "var(--text-primary)";
+      toolsBar.prepend(genBtn);
+      genBtn.addEventListener("click", () => {
+        requestChatMessageGeneration("");
+      });
+    }
+    const shell = isShellMode(state.persona);
+    genBtn.disabled = state.generating.chat;
+    genBtn.textContent = state.generating.chat
+      ? "生成中…"
+      : shell
+        ? "生成中性来信"
+        : `生成(${state.persona.name})`;
+  }
+
   function openChatDetail(chatId) {
     const chat = chatsData.find((c) => c.id === chatId);
     if (!chat) return;
     state.activeChatId = chatId;
+    state.currentGenApp = "chat";
     document.getElementById("chat-detail-name").textContent = chat.name;
-    document.getElementById("chat-detail-status").textContent = chat.status;
+    document.getElementById("chat-detail-status").textContent = isShellMode(state.persona)
+      ? `${chat.status} · 空壳模式`
+      : `${chat.status} · 已挂载 ${state.persona.name}`;
     renderChatMessages(chat);
+    renderChatComposerMeta();
     showPage("page-chat-detail", true);
   }
 
@@ -793,13 +1164,7 @@
     renderChatMessages(chat);
     renderChatList();
 
-    setTimeout(() => {
-      const reply = chat.autoReplies[Math.floor(Math.random() * chat.autoReplies.length)];
-      chat.messages.push({ from: "them", type: "text", content: reply, time: hm });
-      chat.preview = reply;
-      if (state.activeChatId === chat.id) renderChatMessages(chat);
-      renderChatList();
-    }, 550);
+    requestChatMessageGeneration(text);
   }
 
   document.getElementById("chat-send-btn").addEventListener("click", sendChatMessage);
@@ -972,19 +1337,13 @@
     showPage("page-bank-detail", true);
   });
 
-  /* -------------------- 9. 备忘录（已接入 buildSystemPrompt） -------------------- */
-  function parsePhoneNoteXml(rawText) {
-    const match = String(rawText || "").match(/<phone_note\b([^>]*)>([\s\S]*?)<\/phone_note>/i);
-    if (!match) return null;
-    const attrs = match[1] || "";
-    const body = (match[2] || "").trim();
-    const titleMatch = attrs.match(/title="([^"]*)"/i);
-    const updatedMatch = attrs.match(/updated_at="([^"]*)"/i);
-    return {
-      title: titleMatch ? titleMatch[1].trim() : "",
-      updated: updatedMatch ? updatedMatch[1].trim() : "",
-      body
-    };
+  /* -------------------- 9. 备忘录 / 随记（支持 .txt/.md 上传与统一引擎） -------------------- */
+  function extractSummaryBulletsFromText(rawText) {
+    const sentences = String(rawText || "")
+      .split(/\n+|(?<=[。！？.!?])\s*/)
+      .map((s) => s.replace(/^#+\s*/, "").trim())
+      .filter((s) => s.length >= 4);
+    return sentences.slice(0, 3);
   }
 
   function generateFallbackNote(card, topicHint) {
@@ -992,6 +1351,33 @@
     const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const updatedLabel = `今天 ${hm}`;
     const topic = String(topicHint || "").trim();
+    const uploaded = state.uploadedFiles.notes;
+
+    // 若已上传 .txt/.md，标题与摘要严格基于上传文件内容生成，原文不篡改
+    if (uploaded && uploaded.content) {
+      const bullets = extractSummaryBulletsFromText(uploaded.content);
+      const baseName = uploaded.name.replace(/\.(txt|md)$/i, "");
+      const keyLine = bullets[0] || uploaded.content.slice(0, 60).trim();
+      const restLines = bullets.slice(1).join("\n");
+
+      if (isShellMode(card)) {
+        const title = topic ? `${baseName} · ${topic}` : `${baseName} · 摘要`;
+        const body = `来源文件：${uploaded.name}\n\n摘要：\n- ${keyLine}${restLines ? `\n- ${bullets.slice(1).join("\n- ")}` : ""}`;
+        return `<phone_note title="${escapeAttr(title)}" updated_at="${updatedLabel}">\n${body}\n</phone_note>`;
+      }
+
+      const v = extractPersonaVoice(card);
+      const title = v.isRational
+        ? `${baseName}｜要点梳理`
+        : `${baseName} · 随手摘录`;
+      const lead = v.isRational
+        ? `翻完《${uploaded.name}》，核心先拎出这几处：`
+        : `刚才把《${uploaded.name}》过了一遍，停在心里的是这一段：`;
+      const bodyParts = [lead, `「${keyLine}」`];
+      if (restLines) bodyParts.push(`其余记着：\n${restLines}`);
+      if (v.firstSpeech) bodyParts.push(v.firstSpeech);
+      return `<phone_note title="${escapeAttr(title)}" updated_at="${updatedLabel}">\n${bodyParts.join("\n\n")}\n</phone_note>`;
+    }
 
     if (isShellMode(card)) {
       const neutralSamples = [
@@ -1014,104 +1400,56 @@
       return `<phone_note title="${escapeAttr(title)}" updated_at="${updatedLabel}">\n${body}\n</phone_note>`;
     }
 
-    const name = card.name.trim();
-    const traits = card.traits.trim();
-    const scenario = card.scenario.trim();
-    const speech = card.speech_examples.trim();
-    const location = card.location.trim();
-
-    const sceneLower = scenario.toLowerCase();
+    const v = extractPersonaVoice(card);
+    const crossRef = shouldIncludeCrossRef("notes");
     let themeTitle = topic || "随手记下的一段";
     const lines = [];
 
-    if (/失眠|深夜|熬夜|夜|睡不着/.test(scenario + topic)) {
+    if (v.isInsomnia || /失眠|深夜|熬夜/.test(topic)) {
       themeTitle = topic || `${hm} · 还没睡`;
       lines.push("灯早就关了，窗帘缝外面还是透着一点亮。");
-      if (location) lines.push(`${location}这会儿彻底静下来了，连风声都听得真切。`);
+      if (v.location) lines.push(`${v.location}这会儿彻底静下来了，连风声都听得真切。`);
       lines.push("本来只想眯十分钟，结果翻了个身又把手机摸起来。算了，记两笔免得明早忘。");
-    } else if (/备考|考试|复习|学习|论文/.test(scenario + topic)) {
+    } else if (v.isStudy || /备考|复习|考试/.test(topic)) {
       themeTitle = topic || "复习进度记录";
       lines.push("第三章的错题重新过了一遍，剩下两道推导题明天上午接着啃。");
-      if (location) lines.push(`在${location}坐久了脖子有点酸，明天记得带水杯。`);
-      lines.push("别慌，按着划好的进度表一页页推就行。");
-    } else if (/旅行|出差|列车|车|路|机场|海/.test(scenario + topic)) {
+      if (v.location) lines.push(`在${v.location}坐久了脖子有点酸，明天记得带水杯。`);
+      lines.push("按划好的进度表一页页推就行。");
+    } else if (v.isTravel || /旅行|路线|出差/.test(topic)) {
       themeTitle = topic || "行程与路线备忘";
       lines.push("车票和充电线都塞在背包夹层里，落地之后先找地方把行李寄了。");
-      if (location) lines.push(`${location}比想象中风大一点，外套得一直穿着。`);
-      lines.push("路过转角那家店的时候，顺手记下门牌号，回程再去看一眼。");
+      if (v.location) lines.push(`${v.location}比想象中风大一点，外套得一直穿着。`);
+      lines.push("路过转角那家店的时候顺手记下门牌号，回程再去看一眼。");
     } else {
-      if (scenario) {
-        lines.push(`${scenario}。`);
-      } else {
-        lines.push("把手边几件零碎的事先记下来，省得等会一忙又漏掉。");
-      }
-      if (location) lines.push(`这会儿待在${location}，光线还算安静。`);
+      lines.push(v.scenario ? `${v.scenario}。` : "把手边几件零碎的事先记下来，省得等会一忙又漏掉。");
+      if (v.location) lines.push(`这会儿待在${v.location}，光线还算安静。`);
     }
 
-    if (traits) {
-      lines.push(`（心里压着点${traits.split(/[，,、\s]+/)[0]}的劲儿，先把眼前的事理顺。）`);
+    if (v.firstTrait) {
+      lines.push(`（压着点${v.firstTrait}的脾气，先把眼前的事理顺。）`);
     }
-    if (speech) {
-      const sampleLine = speech.split(/\n+/)[0].trim();
-      if (sampleLine) lines.push(sampleLine);
-    } else if (!traits && !scenario && !location) {
-      lines.push(`${name}随手留下的记录：今天节奏不算快，明天上午把没收尾的那件事处理掉。`);
+    if (crossRef) {
+      lines.push(`刚才在那边记了一笔：${crossRef.summary}`);
+    }
+    if (v.firstSpeech) {
+      lines.push(v.firstSpeech);
+    } else if (!v.traits && !v.scenario && !v.location) {
+      lines.push(`${v.name}随手留下的记录：今天节奏不算快，明天上午把没收尾的那件事处理掉。`);
     }
 
     return `<phone_note title="${escapeAttr(themeTitle)}" updated_at="${updatedLabel}">\n${lines.join("\n\n")}\n</phone_note>`;
   }
 
   async function requestGeneratedNote(topicHint) {
-    if (state.noteGenerating) return;
-    state.noteGenerating = true;
-    state.lastNotePromptStatus = "正在生成随记…";
+    if (state.generating.notes) return;
+    state.generating.notes = true;
+    state.statusHints.notes = "正在生成随记…";
     renderNotes();
 
-    const card = state.persona;
-    const finalPrompt = buildSystemPrompt(card);
-    console.log(finalPrompt);
-
-    const userInstruction = String(topicHint || "").trim()
-      ? `请生成一条新的手机便签/随记（<phone_note>格式），主题参考：${String(topicHint).trim()}。`
-      : `请生成一条新的手机便签/随记（<phone_note>格式）。`;
-
-    let rawOutput = "";
-    let usedRemote = false;
-
-    const { endpoint, apiKey, model } = state.llmConfig;
-    if (endpoint && apiKey && model) {
-      try {
-        const res = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`
-          },
-          body: JSON.stringify({
-            model,
-            messages: [
-              { role: "system", content: finalPrompt },
-              { role: "user", content: userInstruction }
-            ],
-            temperature: 0.7
-          })
-        });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const data = await res.json();
-        rawOutput = data && data.choices && data.choices[0] && data.choices[0].message
-          ? data.choices[0].message.content || ""
-          : "";
-        if (rawOutput) usedRemote = true;
-      } catch (err) {
-        console.warn("[Elowen] 远程模型请求失败，已回退本地规则生成:", err);
-      }
-    }
-
-    if (!rawOutput) {
-      rawOutput = generateFallbackNote(card, topicHint);
-    }
+    const userPrompt = buildUserPromptForApp("notes", { topic: topicHint });
+    const { rawOutput, usedRemote } = await callUnifiedEngine("notes", userPrompt, () =>
+      generateFallbackNote(state.persona, topicHint)
+    );
 
     const parsed = parsePhoneNoteXml(rawOutput);
     const now = new Date();
@@ -1120,19 +1458,22 @@
     const noteUpdated = (parsed && parsed.updated) || `今天 ${hm}`;
     const noteBody = (parsed && parsed.body) || rawOutput.trim();
     const preview = noteBody.replace(/\s+/g, " ").slice(0, 38) + (noteBody.length > 38 ? "……" : "");
+    const uploadedSnapshot = state.uploadedFiles.notes ? Object.assign({}, state.uploadedFiles.notes) : null;
 
     notesData.unshift({
       id: `n-${Date.now()}`,
       title: noteTitle,
       updated: noteUpdated,
       preview,
-      body: noteBody
+      body: noteBody,
+      sourceFile: uploadedSnapshot
     });
 
-    state.noteGenerating = false;
-    state.lastNotePromptStatus = usedRemote
-      ? "已由模型按 buildSystemPrompt 生成（提示词已打印至 console）"
-      : "已按 buildSystemPrompt 本地生成（提示词已打印至 console）";
+    recordAppActivity("notes", `${noteTitle}：${preview}`);
+    state.generating.notes = false;
+    state.statusHints.notes = usedRemote
+      ? "已由模型按统一提示词生成（finalPrompt 已输出至 console）"
+      : "已按统一提示词本地生成（finalPrompt 已输出至 console）";
     renderNotes();
   }
 
@@ -1144,6 +1485,7 @@
 
     const shell = isShellMode(state.persona);
     const badgeText = shell ? "空壳模式（中性便签）" : `已挂载：${state.persona.name}`;
+    const uploaded = state.uploadedFiles.notes;
 
     scrollEl.innerHTML = `
       <div class="note-gen-bar">
@@ -1153,12 +1495,29 @@
         </div>
         <div class="note-gen-row">
           <input type="text" id="note-topic-input" placeholder="可选主题（如：深夜失眠 / 复习进度 / 买菜清单）" />
-          <button class="send-btn" id="note-generate-btn" type="button" ${state.noteGenerating ? "disabled" : ""}>
-            ${state.noteGenerating ? "生成中" : "生成随记"}
+          <button class="send-btn" id="note-generate-btn" type="button" ${state.generating.notes ? "disabled" : ""}>
+            ${state.generating.notes ? "生成中" : "生成随记"}
           </button>
         </div>
-        <div class="note-gen-hint">${escapeHtml(state.lastNotePromptStatus || "点击“生成随记”将调用 buildSystemPrompt(card) 并在控制台打印 finalPrompt。")}</div>
+        <div class="upload-strip">
+          <label class="upload-label-btn" for="note-file-input">上传 .txt / .md
+            <input class="upload-file-input" id="note-file-input" type="file" accept=".txt,.md,text/plain,text/markdown" />
+          </label>
+          ${uploaded
+            ? `<button class="pill-btn" id="note-clear-upload-btn" type="button">清除文件 (${escapeHtml(uploaded.name)})</button>`
+            : `<span class="note-gen-hint">≤4000字符 · 原样注入提示词</span>`
+          }
+        </div>
+        <div class="note-gen-hint">${escapeHtml(state.statusHints.notes || "点击“生成随记”将调用 buildSystemPrompt(card) 并在控制台打印 finalPrompt。")}</div>
       </div>
+      ${uploaded ? `
+        <div class="uploaded-file-card">
+          <div class="uploaded-file-head">
+            <span>已注入原文：${escapeHtml(uploaded.name)}</span>
+            <span>${uploaded.content.length} 字符${uploaded.truncated ? "（已截断）" : ""}</span>
+          </div>
+          <div class="uploaded-file-preview">${escapeHtml(uploaded.content)}</div>
+        </div>` : ""}
       <div class="list-group" id="notes-list"></div>
     `;
 
@@ -1176,9 +1535,7 @@
       )
       .join("");
 
-    document.getElementById("notes-goto-persona-btn").addEventListener("click", () => {
-      openApp("settings");
-    });
+    document.getElementById("notes-goto-persona-btn").addEventListener("click", () => openApp("settings"));
 
     document.getElementById("note-generate-btn").addEventListener("click", () => {
       const topicEl = document.getElementById("note-topic-input");
@@ -1186,10 +1543,27 @@
     });
 
     document.getElementById("note-topic-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        requestGeneratedNote(e.target.value);
-      }
+      if (e.key === "Enter") requestGeneratedNote(e.target.value);
     });
+
+    document.getElementById("note-file-input").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      handleTextFileUpload(file, "notes", (res) => {
+        if (res) {
+          state.statusHints.notes = `已载入 ${res.name}（${res.content.length} 字符），点击“生成随记”将注入 <uploaded_file>。`;
+        }
+        renderNotes();
+      });
+    });
+
+    const clearUploadBtn = document.getElementById("note-clear-upload-btn");
+    if (clearUploadBtn) {
+      clearUploadBtn.addEventListener("click", () => {
+        state.uploadedFiles.notes = null;
+        state.statusHints.notes = "已移除上传文件。";
+        renderNotes();
+      });
+    }
 
     listEl.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-note-id]");
@@ -1200,7 +1574,16 @@
       document.getElementById("notes-detail-title").textContent = note.title;
       document.getElementById("notes-detail-body").innerHTML = `
         <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">最后更新：${escapeHtml(note.updated)}</div>
-        <div class="note-article">${escapeHtml(note.body)}</div>`;
+        <div class="note-article" style="margin-bottom:12px;">${escapeHtml(note.body)}</div>
+        ${note.sourceFile ? `
+          <div class="section-title">关联上传原文（保留未改）</div>
+          <div class="uploaded-file-card">
+            <div class="uploaded-file-head">
+              <span>${escapeHtml(note.sourceFile.name)}</span>
+              <span>${note.sourceFile.content.length} 字符</span>
+            </div>
+            <div class="uploaded-file-preview">${escapeHtml(note.sourceFile.content)}</div>
+          </div>` : ""}`;
       showPage("page-notes-detail", true);
     });
   }
@@ -1296,7 +1679,7 @@
     showPage("page-calendar-detail", true);
   });
 
-  /* -------------------- 12. 电话 / 短信 / 音乐 / 地图 / 天气 / 时钟 / 文件 / 相机 -------------------- */
+  /* -------------------- 12. 电话 / 短信 / 音乐（接入统一引擎）/ 地图 / 天气 / 时钟 / 文件 / 相机 -------------------- */
   const dialDisplay = document.getElementById("phone-dial-display");
   document.getElementById("phone-dial-pad").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-digit]");
@@ -1349,6 +1732,141 @@
     )
     .join("");
 
+  /* 音乐推荐生成器（不解析音频，仅保留“角色推荐曲目”生成路径） */
+  function generateFallbackMusic(card, moodHint) {
+    if (isShellMode(card)) {
+      const neutralPool = [
+        { track: "Rain on Windowpane", artist: "Ambient Loop", note: "干净的雨声循环，适合专心做事或放空。" },
+        { track: "White Noise No.04", artist: "Daily Tape", note: "平稳的白噪音底噪，不抢注意力。" }
+      ];
+      const pick = neutralPool[Math.floor(Math.random() * neutralPool.length)];
+      return `<phone_music track="${escapeAttr(pick.track)}" artist="${escapeAttr(pick.artist)}" source="card_recommended">\n  <now_playing_note>${pick.note}</now_playing_note>\n</phone_music>`;
+    }
+
+    const v = extractPersonaVoice(card);
+    let track = "Slow Pulse in Monochrome";
+    let artist = `${v.name} · Private Tape`;
+    let note = "";
+
+    if (v.isInsomnia) {
+      track = "02:40 Ceiling Fan";
+      artist = "Low hum Session";
+      note = v.location ? `关掉${v.location}的顶灯之后，只听得见这种低频声响。` : "翻身睡不着的时候，拿来压住屋里太空的安静。";
+    } else if (v.isStudy) {
+      track = "Graphite & Page Turn";
+      artist = "Desk Study Quartet";
+      note = "没有歌词打扰，刚好够撑完两套题的节奏。";
+    } else if (v.isTravel) {
+      track = "Platform 03 Rain";
+      artist = "Transit Field";
+      note = v.location ? `配得上${v.location}一路的风声，塞上耳机就能走一段。` : "适合靠着车窗看路灯往后退的配乐。";
+    } else if (v.isRational) {
+      track = "Metronome in Ash";
+      artist = "Minimal Ensemble";
+      note = v.firstTrait ? `节奏干净利落，正合${v.firstTrait}时的心境。` : "没有多余旋律，听着不会心烦。";
+    } else {
+      track = moodHint ? `${moodHint} · Tape` : "After Midnight Tape";
+      artist = "Nocturne Loom";
+      note = v.firstSpeech || `挑了一首顺耳的调子，先放着听完这一遍。`;
+    }
+
+    return `<phone_music track="${escapeAttr(track)}" artist="${escapeAttr(artist)}" source="card_recommended">\n  <now_playing_note>${note}</now_playing_note>\n</phone_music>`;
+  }
+
+  async function requestGeneratedMusic(moodHint) {
+    if (state.generating.music) return;
+    state.generating.music = true;
+    state.statusHints.music = "正在生成角色推荐曲目…";
+    renderMusic();
+
+    const userPrompt = buildUserPromptForApp("music", { mood: moodHint });
+    const { rawOutput, usedRemote } = await callUnifiedEngine("music", userPrompt, () =>
+      generateFallbackMusic(state.persona, moodHint)
+    );
+
+    const parsed = parsePhoneMusicXml(rawOutput);
+    const trackTitle = (parsed && parsed.track) || "Untitled Monochrome";
+    const artistName = (parsed && parsed.artist) || "Card Recommended";
+    const noteText = (parsed && parsed.note) || rawOutput.trim();
+
+    musicTracks.unshift({
+      title: trackTitle,
+      artist: `${artistName} · 推荐`,
+      duration: "04:08",
+      note: noteText
+    });
+    state.activeTrackIndex = 0;
+    state.musicPlaying = true;
+    state.musicNowPlayingNote = noteText;
+
+    recordAppActivity("music", `正在播放《${trackTitle}》—— ${noteText}`);
+    state.generating.music = false;
+    state.statusHints.music = usedRemote
+      ? "已由模型生成推荐曲目（finalPrompt 已输出至 console）"
+      : "已按统一提示词生成推荐曲目（finalPrompt 已输出至 console）";
+    renderMusic();
+  }
+
+  function ensureMusicEngineUI() {
+    const scrollEl = document.querySelector("#page-music .app-scroll");
+    if (!scrollEl) return;
+
+    let noteBox = document.getElementById("music-now-playing-note-box");
+    if (!noteBox) {
+      const playerCard = scrollEl.querySelector(".vinyl-player");
+      if (playerCard) {
+        noteBox = document.createElement("div");
+        noteBox.id = "music-now-playing-note-box";
+        noteBox.className = "now-playing-note-box";
+        playerCard.appendChild(noteBox);
+      }
+    }
+
+    let genBar = document.getElementById("music-gen-bar");
+    if (!genBar) {
+      genBar = document.createElement("div");
+      genBar.id = "music-gen-bar";
+      genBar.className = "note-gen-bar";
+      genBar.style.marginTop = "12px";
+      scrollEl.insertBefore(genBar, scrollEl.querySelector(".section-title"));
+    }
+
+    const shell = isShellMode(state.persona);
+    const badgeText = shell ? "空壳模式（中性推荐）" : `已挂载：${state.persona.name}`;
+    const track = musicTracks[state.activeTrackIndex];
+    const displayNote = track.note || state.musicNowPlayingNote;
+
+    if (noteBox) {
+      noteBox.innerHTML = `
+        <div class="now-playing-note-tag">NOW PLAYING NOTE</div>
+        <div>${escapeHtml(displayNote)}</div>
+      `;
+    }
+
+    genBar.innerHTML = `
+      <div class="note-gen-top">
+        <span class="gen-status-pill ${shell ? "is-shell" : ""}">${escapeHtml(badgeText)}</span>
+        <button class="pill-btn" id="music-goto-persona-btn" type="button">挂载设置</button>
+      </div>
+      <div class="note-gen-row">
+        <input type="text" id="music-mood-input" placeholder="可选心境（如：睡前 / 雨声 / 专注）" />
+        <button class="send-btn" id="music-recommend-btn" type="button" ${state.generating.music ? "disabled" : ""}>
+          ${state.generating.music ? "推荐中" : "角色推荐"}
+        </button>
+      </div>
+      <div class="note-gen-hint">${escapeHtml(state.statusHints.music || "点击“角色推荐”基于同一人格生成曲目与短评。")}</div>
+    `;
+
+    document.getElementById("music-goto-persona-btn").addEventListener("click", () => openApp("settings"));
+    document.getElementById("music-recommend-btn").addEventListener("click", () => {
+      const inp = document.getElementById("music-mood-input");
+      requestGeneratedMusic(inp ? inp.value : "");
+    });
+    document.getElementById("music-mood-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") requestGeneratedMusic(e.target.value);
+    });
+  }
+
   function renderMusic() {
     const track = musicTracks[state.activeTrackIndex];
     document.getElementById("music-now-title").textContent = track.title;
@@ -1360,13 +1878,15 @@
         (t, idx) => `
       <button class="list-card" data-track-idx="${idx}" type="button" style="${idx === state.activeTrackIndex ? "border-color:var(--mono-white);" : ""}">
         <span class="card-main">
-          <div class="card-title">${t.title}</div>
-          <div class="card-sub">${t.artist}</div>
+          <div class="card-title">${escapeHtml(t.title)}</div>
+          <div class="card-sub">${escapeHtml(t.artist)}</div>
         </span>
         <span class="card-meta">${idx === state.activeTrackIndex && state.musicPlaying ? "播放中" : t.duration}</span>
       </button>`
       )
       .join("");
+
+    ensureMusicEngineUI();
   }
   document.getElementById("music-toggle-btn").addEventListener("click", () => {
     state.musicPlaying = !state.musicPlaying;
@@ -1472,7 +1992,7 @@
     document.getElementById("camera-filter-label").textContent = `已保存 ${code} 至相册`;
   });
 
-  /* -------------------- 13. 设置（含人格挂载入口） / 健康 / 学习 / 家园 / 小游戏 -------------------- */
+  /* -------------------- 13. 设置（含人格挂载入口） / 健康 / 学习阅读（接入统一引擎+上传）/ 家园 / 小游戏 -------------------- */
   let settingsFeedback = "";
 
   function renderSettings() {
@@ -1582,6 +2102,8 @@
         : `已保存并挂载「${state.persona.name}」（Prompt 已打印至 console）。`;
       renderSettings();
       renderNotes();
+      renderMusic();
+      renderStudy();
     });
 
     document.getElementById("persona-clear-btn").addEventListener("click", () => {
@@ -1591,6 +2113,8 @@
       settingsFeedback = "已清空人格字段，进入空壳模式。";
       renderSettings();
       renderNotes();
+      renderMusic();
+      renderStudy();
     });
 
     document.getElementById("persona-preview-prompt-btn").addEventListener("click", () => {
@@ -1650,15 +2174,157 @@
     `;
   }
 
+  /* 学习 / 阅读批注（接入统一引擎 + .txt/.md 上传） */
+  function generateFallbackReader(card, focusHint) {
+    const uploaded = state.uploadedFiles.reader;
+    const docTitle = uploaded ? uploaded.name : "《阴翳礼赞》";
+
+    let quote = "把不必要的亮部按掉之后，物体的轮廓反而安稳下来。";
+    if (uploaded && uploaded.content) {
+      const sentences = extractSummaryBulletsFromText(uploaded.content);
+      quote = sentences[0] || uploaded.content.slice(0, 72).trim();
+    }
+
+    if (isShellMode(card)) {
+      const comment = uploaded
+        ? "核心观点清晰，这一段交代了前后逻辑关系，可留作后续复核参考。"
+        : "此处讨论光影对比与空间留白的关系，结构明确。";
+      return `<phone_reader doc_title="${escapeAttr(docTitle)}">\n  <highlight text="${escapeAttr(quote)}">${comment}</highlight>\n</phone_reader>`;
+    }
+
+    const v = extractPersonaVoice(card);
+    let comment = "";
+    if (v.isRational) {
+      comment = focusHint
+        ? `这段把「${focusHint}」的边界划得很清楚，省掉了很多无用的猜测。`
+        : "定义站得住脚，前后因果也扣得紧；真正管用的往往就是这种不绕弯子的句子。";
+    } else if (v.isInsomnia) {
+      comment = "夜深以后读到这句格外刺眼——越想把心思按下去，越容易在字缝里对上号。";
+    } else {
+      comment = v.firstSpeech
+        ? `${v.firstSpeech} 读到这句的时候停了一下，像是把藏着的那层意思直接挑明了。`
+        : "这一句的语气收得很轻，但落在心里偏偏带点余震。";
+    }
+
+    return `<phone_reader doc_title="${escapeAttr(docTitle)}">\n  <highlight text="${escapeAttr(quote)}">${comment}</highlight>\n</phone_reader>`;
+  }
+
+  async function requestGeneratedReader(focusHint) {
+    if (state.generating.reader) return;
+    state.generating.reader = true;
+    state.statusHints.reader = "正在生成阅读批注…";
+    renderStudy();
+
+    const userPrompt = buildUserPromptForApp("reader", { focus: focusHint });
+    const { rawOutput, usedRemote } = await callUnifiedEngine("reader", userPrompt, () =>
+      generateFallbackReader(state.persona, focusHint)
+    );
+
+    const parsed = parsePhoneReaderXml(rawOutput);
+    const docTitle = (parsed && parsed.docTitle)
+      || (state.uploadedFiles.reader ? state.uploadedFiles.reader.name : "《阴翳礼赞》");
+    const quote = (parsed && parsed.quote) || "（未提取到指定原文片段）";
+    const comment = (parsed && parsed.comment) || rawOutput.trim();
+
+    state.readerItems.unshift({
+      id: `r-${Date.now()}`,
+      docTitle,
+      quote,
+      comment
+    });
+
+    recordAppActivity("reader", `在《${docTitle}》批注：${comment}`);
+    state.generating.reader = false;
+    state.statusHints.reader = usedRemote
+      ? "已由模型生成批注（finalPrompt 已输出至 console）"
+      : "已按统一提示词本地生成批注（finalPrompt 已输出至 console）";
+    renderStudy();
+  }
+
   function renderStudy() {
+    const shell = isShellMode(state.persona);
+    const badgeText = shell ? "空壳模式（中性批注）" : `已挂载：${state.persona.name}`;
+    const uploaded = state.uploadedFiles.reader;
+
     document.getElementById("study-body").innerHTML = `
+      <div class="note-gen-bar">
+        <div class="note-gen-top">
+          <span class="gen-status-pill ${shell ? "is-shell" : ""}">${escapeHtml(badgeText)}</span>
+          <button class="pill-btn" id="reader-goto-persona-btn" type="button">挂载设置</button>
+        </div>
+        <div class="note-gen-row">
+          <input type="text" id="reader-focus-input" placeholder="可选批注角度（如：人物动机 / 核心概念）" />
+          <button class="send-btn" id="reader-generate-btn" type="button" ${state.generating.reader ? "disabled" : ""}>
+            ${state.generating.reader ? "批注中" : "生成批注"}
+          </button>
+        </div>
+        <div class="upload-strip">
+          <label class="upload-label-btn" for="reader-file-input">上传 .txt / .md
+            <input class="upload-file-input" id="reader-file-input" type="file" accept=".txt,.md,text/plain,text/markdown" />
+          </label>
+          ${uploaded
+            ? `<button class="pill-btn" id="reader-clear-upload-btn" type="button">清除文件 (${escapeHtml(uploaded.name)})</button>`
+            : `<span class="note-gen-hint">≤4000字符 · 原文只读保留</span>`
+          }
+        </div>
+        <div class="note-gen-hint">${escapeHtml(state.statusHints.reader || "支持上传 .txt/.md 文本并按当前人格生成批注。")}</div>
+      </div>
+
+      ${uploaded ? `
+        <div class="uploaded-file-card">
+          <div class="uploaded-file-head">
+            <span>阅读原文：${escapeHtml(uploaded.name)}</span>
+            <span>${uploaded.content.length} 字符${uploaded.truncated ? "（已截断）" : ""}</span>
+          </div>
+          <div class="uploaded-file-preview">${escapeHtml(uploaded.content)}</div>
+        </div>` : ""}
+
       <div class="detail-panel" style="margin-bottom:12px;">
-        <div class="detail-row"><span class="detail-key">正在阅读</span><span class="detail-val">《阴翳礼赞》（读至 68%）</span></div>
-        <div class="detail-row"><span class="detail-key">今日摘抄</span><span class="detail-val">2 段 · 已同步至文件</span></div>
+        <div class="detail-row"><span class="detail-key">正在阅读</span><span class="detail-val">${escapeHtml(uploaded ? uploaded.name : "《阴翳礼赞》（读至 68%）")}</span></div>
+        <div class="detail-row"><span class="detail-key">批注记录</span><span class="detail-val">${state.readerItems.length} 条</span></div>
         <div class="detail-row"><span class="detail-key">夜间专注</span><span class="detail-val">35 分钟（无打断）</span></div>
       </div>
-      <div class="note-article">摘录卡片：\n“美不存在于物体之中，而存在于物与物产生的阴翳的波纹和明暗之中。”</div>
+
+      <div class="section-title">划线与批注</div>
+      ${state.readerItems
+        .map(
+          (item) => `
+        <div class="reader-highlight-card">
+          <div class="reader-doc-label">${escapeHtml(item.docTitle)}</div>
+          <div class="reader-quote">${escapeHtml(item.quote)}</div>
+          <div class="reader-comment">${escapeHtml(item.comment)}</div>
+        </div>`
+        )
+        .join("")}
     `;
+
+    document.getElementById("reader-goto-persona-btn").addEventListener("click", () => openApp("settings"));
+    document.getElementById("reader-generate-btn").addEventListener("click", () => {
+      const inp = document.getElementById("reader-focus-input");
+      requestGeneratedReader(inp ? inp.value : "");
+    });
+    document.getElementById("reader-focus-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") requestGeneratedReader(e.target.value);
+    });
+
+    document.getElementById("reader-file-input").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      handleTextFileUpload(file, "reader", (res) => {
+        if (res) {
+          state.statusHints.reader = `已载入 ${res.name}（${res.content.length} 字符），点击“生成批注”将注入 <uploaded_file>。`;
+        }
+        renderStudy();
+      });
+    });
+
+    const clearBtn = document.getElementById("reader-clear-upload-btn");
+    if (clearBtn) {
+      clearBtn.addEventListener("click", () => {
+        state.uploadedFiles.reader = null;
+        state.statusHints.reader = "已移除阅读文档。";
+        renderStudy();
+      });
+    }
   }
 
   function renderHomeTasks() {
@@ -1762,14 +2428,17 @@
     return escapeHtml(str).replace(/'/g, "&#39;");
   }
 
-  // 挂载全局调试钩子，便于在控制台直接验证 buildSystemPrompt
+  // 挂载全局调试钩子，便于在控制台直接验证四端引擎与 buildSystemPrompt
   window.ElowenEngine = {
     buildSystemPrompt,
+    buildUserPromptForApp,
     getPersona: () => Object.assign({}, state.persona),
     setPersona: (card) => {
       state.persona = savePersona(card || getDefaultPersona());
       renderSettings();
       renderNotes();
+      renderMusic();
+      renderStudy();
       return state.persona;
     }
   };
