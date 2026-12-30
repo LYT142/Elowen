@@ -413,7 +413,7 @@
     });
   }
 
-  /* -------------------- 联系人回复生成 & Summary 压缩 -------------------- */
+  /* -------------------- 联系人回复生成 & Purchase 提取 -------------------- */
   function buildContactSystemPrompt(contactFields, ownerName) {
     return `你现在是「${contactFields.name}」，正在手机社交软件里与「${ownerName}」私聊。
 
@@ -431,7 +431,8 @@
 4. 严禁替玩家/手机主人写消息或预设对方行动。
 5. 世界书只允许使用明确提供给你的已触发条目；未触发的内容、不知道的事实一律不要编造。
 6. 若对方发送了图片预览或语音占位，你只能就“对方发了图片/语音”自然反应，绝不编造图片画面细节或歌曲信息。
-7. 模拟 QQ 短气泡连发：每次返回 1–3 条短消息，每条不超过 60 字，只输出合法 JSON：{"messages":["气泡1","气泡2"]}。`;
+7. 购买触发规则：仅当对话中明确达成购买意向（例如对方明确要求“帮我买/下单”，或你在回复中明确说“我买了/已下单”，或双方已确认购买）时，才在 JSON 中附带可选字段 "purchase":{"item":"...","amount":数字,"merchant":"..."}；仅仅讨论价格、说“想买/看看”时绝不输出 purchase；每次最多 1 条 purchase；不得编造与对话无关的购买，金额须合理，不得伪造真实品牌价格。
+8. 模拟 QQ 短气泡连发：每次返回 1–3 条短消息，每条不超过 60 字，只输出合法 JSON：{"messages":["气泡1","气泡2"]}（达成购买时加 "purchase" 字段）。`;
   }
 
   function buildContactUserPrompt({ ownerName, contactFields, triggeredWorldbookText, summaryText, historyText, playerMessage }) {
@@ -442,10 +443,19 @@
 最近消息：
 ${historyText || "（暂无更早历史）"}
 玩家刚说：${playerMessage}
-请以 ${contactFields.name} 身份回复，返回 JSON {"messages":["..."]}，1–3 条，每条≤60字，只输出 JSON。`;
+请以 ${contactFields.name} 身份回复，返回 JSON {"messages":["..."]}（仅明确达成购买时附加可选 "purchase":{"item":"...","amount":128,"merchant":"..."}），1–3 条，每条≤60字，只输出 JSON。`;
   }
 
-  function parseMessagesJson(rawText) {
+  function sanitizePurchaseObj(rawPurchase) {
+    if (!rawPurchase || typeof rawPurchase !== "object") return null;
+    const item = String(rawPurchase.item || "").trim().slice(0, 60);
+    const amount = Math.round((Number(rawPurchase.amount) || 0) * 100) / 100;
+    const merchant = String(rawPurchase.merchant || "线上店铺").trim().slice(0, 40) || "线上店铺";
+    if (!item || !Number.isFinite(amount) || amount <= 0) return null;
+    return { item, amount, merchant };
+  }
+
+  function parseChatReplyJson(rawText) {
     const raw = String(rawText || "").trim();
     if (!raw) return null;
     try {
@@ -459,7 +469,12 @@ ${historyText || "（暂无更早历史）"}
             .filter(Boolean)
             .slice(0, 3)
             .map((m) => (m.length > 60 ? `${m.slice(0, 59)}…` : m));
-          if (valid.length > 0) return valid;
+          if (valid.length > 0) {
+            return {
+              messages: valid,
+              purchase: sanitizePurchaseObj(parsed.purchase)
+            };
+          }
         }
       }
     } catch (_) {}
@@ -469,7 +484,26 @@ ${historyText || "（暂无更早历史）"}
       .filter((l) => l && !l.startsWith("{") && !l.startsWith("}"))
       .slice(0, 3)
       .map((m) => (m.length > 60 ? `${m.slice(0, 59)}…` : m));
-    return lines.length > 0 ? lines : null;
+    return lines.length > 0 ? { messages: lines, purchase: null } : null;
+  }
+
+  function detectLocalPurchaseIntent(playerMessage) {
+    const msg = String(playerMessage || "").trim();
+    if (!msg) return null;
+    // 仅讨论价格或“想买”不触发；必须包含明确下单请求
+    if (/(?:想买|多少钱|贵不贵|怎么样|好看吗)/.test(msg) && !/(?:帮我买|下单|买下来|买一份|买一杯|买一本)/.test(msg)) {
+      return null;
+    }
+    const orderMatch = msg.match(/(?:帮我买|帮我下单|给我下单|下单买|买一份|买一杯|买一本|就买这个|买下)\s*([^\n，,。！？!?]{1,24})?/);
+    if (!orderMatch) return null;
+    const rawItem = (orderMatch[1] || "").replace(/^(?:吧|了|一下|个|份|杯|本)+/, "").trim() || "聊天提及商品";
+    const priceMatch = msg.match(/(\d+(?:\.\d{1,2})?)\s*(?:元|块|rmb|¥)/i);
+    const amount = priceMatch ? Math.max(1, Math.min(99999, parseFloat(priceMatch[1]))) : 48;
+    return {
+      item: rawItem.slice(0, 36),
+      amount,
+      merchant: "线上便利店"
+    };
   }
 
   function generateLocalContactFallback(contactFields, ownerName, playerMessage, triggeredEntries) {
@@ -482,15 +516,29 @@ ${historyText || "（暂无更早历史）"}
     const isCool = /冷|克制|寡言|疏离|冷静|理性|严厉|傲/.test(desc);
     const isWarm = /温柔|软|活泼|热情|粘人|开朗|撒娇|体贴/.test(desc);
     const hasImg = /\[图片预览/.test(playerMessage);
+    const localPurchase = detectLocalPurchaseIntent(playerMessage);
+
+    if (localPurchase) {
+      return {
+        messages: [
+          isCool ? `嗯，刚把「${localPurchase.item}」的订单先建好了。` : `好呀，我已经帮你把「${localPurchase.item}」先下了待付款单子。`,
+          "你等会儿去购物订单里确认付款就行。"
+        ],
+        purchase: localPurchase
+      };
+    }
 
     if (!contactFields.name) {
-      return ["收到，稍等我看一下。", "（当前未配置模型 API，已使用中性本地回复）"];
+      return {
+        messages: ["收到，稍等我看一下。", "（当前未配置模型 API，已使用中性本地回复）"],
+        purchase: null
+      };
     }
 
     if (hasImg) {
-      if (isCool) return ["看到了。", "刚拍的？"];
-      if (isWarm) return [`收到啦，${ownerName}。`, "这是在哪边拍的？"];
-      return ["图收到了。", "刚发过来的时候我还刚好拿起手机。"];
+      if (isCool) return { messages: ["看到了。", "刚拍的？"], purchase: null };
+      if (isWarm) return { messages: [`收到啦，${ownerName}。`, "这是在哪边拍的？"], purchase: null };
+      return { messages: ["图收到了。", "刚发过来的时候我还刚好拿起手机。"], purchase: null };
     }
 
     const bubbles = [];
@@ -514,7 +562,10 @@ ${historyText || "（暂无更早历史）"}
       if (bubbles.length < 2) bubbles.push(playerMessage.includes("?") || playerMessage.includes("？") ? "让我想一下再回你。" : "嗯，记下了。");
     }
 
-    return bubbles.slice(0, 3).map((b) => (b.length > 60 ? `${b.slice(0, 59)}…` : b));
+    return {
+      messages: bubbles.slice(0, 3).map((b) => (b.length > 60 ? `${b.slice(0, 59)}…` : b)),
+      purchase: null
+    };
   }
 
   async function maybeCompressThreadSummary(cardId, contactId, contactFields, ownerName) {
@@ -632,7 +683,7 @@ ${historyText || "（暂无更早历史）"}
       });
 
       const cfg = E.loadLlmConfig();
-      let bubbles = null;
+      let parsedReply = null;
 
       if (cfg.endpoint && cfg.apiKey && cfg.model) {
         try {
@@ -651,16 +702,19 @@ ${historyText || "（暂无更早历史）"}
           if (res.ok) {
             const data = await res.json();
             const raw = (data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || "";
-            bubbles = parseMessagesJson(raw);
+            parsedReply = parseChatReplyJson(raw);
           }
         } catch (err) {
           console.warn("[Elowen][SocialChat] LLM 请求失败，回退本地生成:", err);
         }
       }
 
-      if (!bubbles || bubbles.length === 0) {
-        bubbles = generateLocalContactFallback(contactFields, ownerName, playerMessage, triggered);
+      if (!parsedReply || !parsedReply.messages || parsedReply.messages.length === 0) {
+        parsedReply = generateLocalContactFallback(contactFields, ownerName, playerMessage, triggered);
       }
+
+      const bubbles = parsedReply.messages;
+      const purchase = parsedReply.purchase;
 
       const recheckArchive = E.globalState.cards[targetCardId];
       if (!recheckArchive || !recheckArchive.world) return;
@@ -683,6 +737,22 @@ ${historyText || "（暂无更早历史）"}
           status: "read"
         });
       });
+
+      // 若模型返回了合法 purchase，则在目标卡 world 下创建 pending 订单（不立即扣款）
+      if (purchase && window.ElowenShop && typeof window.ElowenShop.createOrderFromChat === "function") {
+        const createdOrder = window.ElowenShop.createOrderFromChat(targetCardId, targetContactId, purchase);
+        if (createdOrder) {
+          recheckThread.messages.push({
+            id: `msg_ord_${baseTime}_${Math.random().toString(36).slice(2, 6)}`,
+            role: "assistant",
+            type: "order_notice",
+            orderId: createdOrder.id,
+            text: `已创建待付款订单：${createdOrder.item}（¥${createdOrder.amount.toFixed(2)}）`,
+            time: baseTime + bubbles.length * 400,
+            status: "read"
+          });
+        }
+      }
 
       if (E.appendWorldEvent && (recheckThread.messages.length % 6 === 0 || /(约|明天|见面|晚安|帮我|一起)/.test(playerMessage))) {
         E.appendWorldEvent(
@@ -958,6 +1028,16 @@ ${historyText || "（暂无更早历史）"}
       if (ts && (!lastDividerTs || ts - lastDividerTs > 5 * 60 * 1000)) {
         html += `<div class="chat-time-divider"><span>${E.escapeHtml(formatDividerTime(ts))}</span></div>`;
         lastDividerTs = ts;
+      }
+
+      if (m.type === "order_notice") {
+        html += `
+          <div class="chat-order-notice" data-goto-order="${E.escapeAttr(m.orderId || "")}">
+            <span>🛒 ${E.escapeHtml(m.text)}</span>
+            <small>去付款 ›</small>
+          </div>
+        `;
+        return;
       }
 
       const isMe = m.role === "user";
@@ -1945,6 +2025,17 @@ ${historyText || "（暂无更早历史）"}
 
     const streamEl = document.getElementById("chat-messages");
     if (streamEl) {
+      streamEl.addEventListener("click", (e) => {
+        const ordNotice = e.target.closest("[data-goto-order]");
+        if (ordNotice) {
+          const oid = ordNotice.getAttribute("data-goto-order");
+          if (window.ElowenShop) {
+            window.ElowenShop.open(oid);
+            E.showPage("page-shop", true);
+          }
+        }
+      });
+
       let msgLpTimer = null;
       const startLp = (msgRow) => {
         clearTimeout(msgLpTimer);
