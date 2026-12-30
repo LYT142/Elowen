@@ -248,7 +248,7 @@ button {
   top: 46px;
   left: 16px;
   right: 16px;
-  z-index: 45;
+  z-index: 65;
   background: rgba(24, 24, 27, 0.96);
   border: 1px solid var(--world-accent);
   border-radius: 12px;
@@ -1092,21 +1092,15 @@ button {
 .pill-btn:hover {
   background: var(--bg-hover);
 }
+.pill-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .pill-btn.primary-mono {
   background: var(--mono-white);
   color: var(--mono-black);
   border-color: var(--mono-white);
   font-weight: 600;
-}
-
-.search-bar-mock {
-  padding: 9px 12px;
-  border-radius: 10px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-muted);
-  font-size: 12px;
-  margin-bottom: 12px;
 }
 
 .section-title {
@@ -1165,34 +1159,6 @@ button {
   flex-shrink: 0;
 }
 
-.unread-badge {
-  display: inline-block;
-  min-width: 18px;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: var(--world-accent);
-  color: #09090b;
-  font-size: 10px;
-  font-weight: 700;
-  text-align: center;
-  margin-top: 4px;
-}
-
-.avatar-mono {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  background: #1d1d21;
-  border: 1px solid var(--border-strong);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-  flex-shrink: 0;
-}
-
 .ext-strip {
   display: flex;
   flex-wrap: wrap;
@@ -1231,109 +1197,662 @@ button {
   color: var(--mono-white);
 }
 
-/* ==================== 聊天页样式 ==================== */
+/* ==================== 社交聊天（QQ + Kelivo 混合风格） ==================== */
+.chat-app-page {
+  --chat-bg: #0b0b0d;
+  --chat-surface: #141417;
+  --chat-border: rgba(255, 255, 255, 0.09);
+  --chat-text: #f2f2f3;
+  --chat-subtext: #8e8e95;
+  --chat-bubble-them: #1b1b20;
+  --chat-bubble-them-text: #f2f2f3;
+  --chat-bubble-me: #ececef;
+  --chat-bubble-me-text: #111115;
+  --chat-font-size: 13px;
+  --chat-bubble-radius: 14px;
+  position: relative;
+  background: var(--chat-bg);
+  color: var(--chat-text);
+}
+
+.chat-app-page[data-chat-theme="light"] {
+  --chat-bg: #f4f5f7;
+  --chat-surface: #ffffff;
+  --chat-border: rgba(0, 0, 0, 0.08);
+  --chat-text: #18181b;
+  --chat-subtext: #71717a;
+  --chat-bubble-them: #ffffff;
+  --chat-bubble-them-text: #18181b;
+}
+
+.chat-app-page[data-chat-theme="light"] .app-header {
+  background: rgba(255, 255, 255, 0.94);
+  border-bottom-color: var(--chat-border);
+  color: var(--chat-text);
+}
+.chat-app-page[data-chat-theme="light"] .pill-btn {
+  background: #f4f4f5;
+  border-color: rgba(0, 0, 0, 0.14);
+  color: #18181b;
+}
+.chat-app-page[data-chat-theme="light"] .pill-btn.primary-mono {
+  background: #0099ff;
+  border-color: #0099ff;
+  color: #ffffff;
+}
+
+/* QQ 风格搜索框与会话列表 */
+.qq-search-wrap {
+  margin-bottom: 10px;
+}
+.qq-search-input {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--chat-surface);
+  border: 1px solid var(--chat-border);
+  color: var(--chat-text);
+  font-size: 12px;
+  outline: none;
+}
+.qq-search-input::placeholder {
+  color: var(--chat-subtext);
+}
+
+.qq-chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.qq-chat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background 0.14s;
+}
+.qq-chat-row:hover {
+  background: rgba(128, 128, 140, 0.12);
+}
+.qq-chat-row.is-pinned {
+  background: rgba(128, 128, 140, 0.08);
+}
+
+.qq-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #2b2b31, #19191d);
+  border: 1px solid var(--chat-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: #f4f4f5;
+  flex-shrink: 0;
+}
+.chat-app-page[data-chat-theme="light"] .qq-avatar {
+  background: linear-gradient(145deg, #e4e4e7, #d4d4d8);
+  color: #18181b;
+}
+
+.qq-row-main {
+  flex: 1;
+  min-width: 0;
+}
+.qq-row-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 3px;
+}
+.qq-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--chat-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.qq-tag {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--chat-border);
+  color: var(--chat-subtext);
+  flex-shrink: 0;
+}
+.qq-pin-tag {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 153, 255, 0.16);
+  color: #38bdf8;
+  flex-shrink: 0;
+}
+.qq-mute-tag {
+  font-size: 10px;
+  flex-shrink: 0;
+}
+.qq-row-preview {
+  font-size: 12px;
+  color: var(--chat-subtext);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qq-row-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.qq-time {
+  font-size: 10px;
+  color: var(--chat-subtext);
+}
+.qq-unread-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: #f43f5e;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.qq-unread-badge.is-muted {
+  background: #71717a;
+}
+
+.chat-empty-state {
+  background: var(--chat-surface);
+  border: 1px dashed var(--chat-border);
+  border-radius: 16px;
+  padding: 24px 16px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.chat-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--chat-text);
+}
+.chat-empty-desc {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--chat-subtext);
+}
+.chat-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* 聊天详情页：背景图图层 + QQ/Kelivo 消息流 */
+.chat-detail-page {
+  overflow: hidden;
+}
+.chat-bg-layer {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.chat-detail-header,
+.chat-detail-page .chat-stream,
+.chat-detail-page .chat-composer {
+  position: relative;
+  z-index: 1;
+}
+.chat-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .chat-stream {
   flex: 1;
   overflow-y: auto;
-  padding: 14px;
+  padding: 12px 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   scrollbar-width: none;
 }
 .chat-stream::-webkit-scrollbar {
   display: none;
 }
 
-.msg-row {
-  display: flex;
-  flex-direction: column;
-  max-width: 82%;
+.chat-empty-stream {
+  text-align: center;
+  font-size: 12px;
+  color: var(--chat-subtext);
+  margin-top: 32px;
 }
-.msg-row.them { align-self: flex-start; }
-.msg-row.me { align-self: flex-end; align-items: flex-end; }
 
-.msg-bubble {
-  padding: 10px 13px;
-  border-radius: 15px;
-  font-size: 13px;
-  line-height: 1.5;
-  word-break: break-word;
+.chat-time-divider {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0;
 }
-.msg-row.them .msg-bubble {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-  border-bottom-left-radius: 4px;
-}
-.msg-row.me .msg-bubble {
-  background: #ececef;
-  color: #09090b;
-  border-bottom-right-radius: 4px;
-}
-.msg-time {
+.chat-time-divider span {
   font-size: 10px;
-  color: var(--text-muted);
-  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: rgba(128, 128, 140, 0.16);
+  color: var(--chat-subtext);
 }
 
-/* 特殊消息卡片：图片色块 / 语音 / 转账 / 礼物 */
-.msg-img-block {
-  width: 168px;
-  height: 104px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #27272a 0%, #09090b 65%, #3f3f46 100%);
-  border: 1px solid var(--border-strong);
+.chat-msg-row {
   display: flex;
-  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  user-select: none;
+}
+.chat-msg-row.is-me {
   justify-content: flex-end;
-  padding: 10px;
-  font-size: 11px;
-  color: var(--text-secondary);
 }
-
-.chat-composer {
-  border-top: 1px solid var(--border-subtle);
-  background: #0d0d0f;
-  padding: 8px 12px 10px;
-}
-.chat-tools {
+.msg-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--chat-surface);
+  border: 1px solid var(--chat-border);
   display: flex;
-  gap: 6px;
-  margin-bottom: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.tool-tag {
-  padding: 3px 9px;
-  border-radius: 6px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  font-size: 11px;
-  color: var(--text-secondary);
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--chat-text);
   flex-shrink: 0;
 }
+.msg-col {
+  display: flex;
+  flex-direction: column;
+  max-width: 74%;
+}
+.chat-msg-row.is-me .msg-col {
+  align-items: flex-end;
+}
+
+.msg-bubble-box {
+  padding: 8px 12px;
+  border-radius: var(--chat-bubble-radius);
+  font-size: var(--chat-font-size);
+  line-height: 1.5;
+  word-break: break-word;
+  background: var(--chat-bubble-them);
+  color: var(--chat-bubble-them-text);
+  border: 1px solid var(--chat-border);
+}
+.chat-msg-row.is-them .msg-bubble-box {
+  border-top-left-radius: 4px;
+}
+.chat-msg-row.is-me .msg-bubble-box {
+  background: var(--chat-bubble-me);
+  color: var(--chat-bubble-me-text);
+  border-color: transparent;
+  border-top-right-radius: 4px;
+}
+
+.msg-quote-block {
+  font-size: 11px;
+  padding: 4px 7px;
+  margin-bottom: 5px;
+  border-left: 2px solid currentColor;
+  background: rgba(128, 128, 140, 0.14);
+  border-radius: 4px;
+  opacity: 0.85;
+}
+.msg-image-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.msg-image-wrap img {
+  max-width: 170px;
+  max-height: 180px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.msg-img-tag {
+  font-size: 10px;
+  opacity: 0.72;
+}
+.msg-image-fallback {
+  font-size: 12px;
+  opacity: 0.85;
+}
+.msg-meta-line {
+  display: flex;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--chat-subtext);
+  margin-top: 3px;
+}
+
+/* 输入区 + 引用条 + 表情面板 */
+.chat-composer {
+  border-top: 1px solid var(--chat-border);
+  background: var(--chat-surface);
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chat-reply-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  background: rgba(128, 128, 140, 0.14);
+  border-left: 2px solid #0099ff;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--chat-text);
+}
+.reply-bar-text {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reply-bar-close {
+  font-size: 12px;
+  color: var(--chat-subtext);
+  padding: 0 4px;
+}
+
+.chat-emoji-tray {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  padding: 6px;
+  background: rgba(128, 128, 140, 0.1);
+  border-radius: 10px;
+}
+.emoji-cell {
+  height: 30px;
+  font-size: 17px;
+  border-radius: 6px;
+}
+.emoji-cell:hover {
+  background: rgba(128, 128, 140, 0.2);
+}
+
 .chat-input-row {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
+}
+.chat-tool-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--chat-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: var(--chat-text);
+  cursor: pointer;
+  flex-shrink: 0;
 }
 .chat-input-row input {
   flex: 1;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
+  min-width: 0;
+  background: rgba(128, 128, 140, 0.12);
+  border: 1px solid var(--chat-border);
   border-radius: 99px;
-  padding: 8px 14px;
+  padding: 7px 12px;
   font-size: 12px;
-  color: var(--text-primary);
+  color: var(--chat-text);
   outline: none;
 }
 .send-btn {
-  padding: 0 14px;
+  padding: 7px 14px;
   border-radius: 99px;
   background: var(--mono-white);
   color: var(--mono-black);
   font-size: 12px;
   font-weight: 600;
+  flex-shrink: 0;
+}
+.chat-app-page[data-chat-theme="light"] .send-btn {
+  background: #0099ff;
+  color: #ffffff;
+}
+
+/* Kelivo 简洁设置面板 & 底部抽屉浮层 */
+.chat-sheet-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.chat-sheet-card {
+  width: 100%;
+  max-height: 82%;
+  background: #141417;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 20px 20px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #f2f2f3;
+}
+.chat-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+}
+.chat-sheet-body {
+  padding: 12px 14px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kelivo-tabs {
+  display: flex;
+  gap: 6px;
+  background: #0b0b0d;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+}
+.kelivo-tab {
+  flex: 1;
+  padding: 6px 4px;
+  border-radius: 7px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+.kelivo-tab.is-active {
+  background: #ffffff;
+  color: #09090b;
+  font-weight: 600;
+}
+
+.kelivo-settings-group {
+  background: #1b1b20;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kelivo-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+.kelivo-setting-row input[type="range"] {
+  width: 130px;
+  accent-color: #ffffff;
+}
+.kelivo-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kelivo-color-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.color-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+}
+.color-dot.is-active {
+  box-shadow: 0 0 0 2px #0099ff;
+}
+.color-picker-mini {
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.bg-thumb-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0;
+}
+.bg-thumb-item {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1.5px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.bg-thumb-item.is-active {
+  border-color: #0099ff;
+}
+.bg-thumb-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.wb-candidate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.wb-candidate-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #0d0d10;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  font-size: 12px;
+}
+.wb-cand-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.wb-cand-info strong {
+  font-size: 12px;
+  color: #f4f4f5;
+}
+.wb-cand-info small {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.wb-cand-info span {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.kelivo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.kelivo-form label {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.kelivo-preview-quote {
+  font-size: 12px;
+  padding: 8px 10px;
+  background: #0b0b0d;
+  border-radius: 8px;
+  border-left: 2px solid #0099ff;
+  color: var(--text-secondary);
+}
+.kelivo-action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kelivo-action-btn {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #1b1b20;
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+  font-size: 12px;
+  color: #f4f4f5;
+}
+.kelivo-action-btn:hover {
+  background: #27272d;
+}
+.kelivo-action-btn.danger {
+  color: #fb7185;
+  border-color: rgba(251, 113, 133, 0.25);
 }
 
 /* ==================== 朋友圈 ==================== */
