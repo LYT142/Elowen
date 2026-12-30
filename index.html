@@ -246,54 +246,22 @@
             <div class="app-scroll" style="padding:0 0 28px;"></div>
           </section>
 
-          <!-- ==================== 3. 购物订单 ==================== -->
+          <!-- ==================== 3. 购物订单（按卡隔离 · 与钱包联动） ==================== -->
           <section class="app-page" id="page-shop" style="display:none;">
             <header class="app-header">
               <h2>购物订单</h2>
-              <div class="header-actions">
-                <button class="pill-btn" data-placeholder="takeout" type="button">深夜外卖</button>
-              </div>
+              <div class="header-actions" id="shop-header-actions"></div>
             </header>
-            <div class="app-scroll">
-              <div class="list-group" id="shop-list"></div>
-              <div class="ext-strip">
-                <button class="ext-chip" data-placeholder="wardrobe" type="button">黑白服饰间</button>
-                <button class="ext-chip" data-placeholder="takeout" type="button">夜宵外送</button>
-              </div>
-            </div>
+            <div class="app-scroll" id="shop-scroll-body"></div>
           </section>
 
-          <section class="app-page" id="page-shop-detail" style="display:none;">
-            <header class="app-header">
-              <h2>订单详情</h2>
-            </header>
-            <div class="app-scroll" id="shop-detail-body"></div>
-          </section>
-
-          <!-- ==================== 4. 钱包银行 ==================== -->
+          <!-- ==================== 4. 钱包银行（按卡隔离 · 发薪与流水） ==================== -->
           <section class="app-page" id="page-bank" style="display:none;">
             <header class="app-header">
               <h2>钱包银行</h2>
-              <div class="header-actions">
-                <button class="pill-btn" data-placeholder="virtual-transfer" type="button">虚拟转账</button>
-              </div>
+              <div class="header-actions" id="bank-header-actions"></div>
             </header>
-            <div class="app-scroll">
-              <div class="bank-card-hero">
-                <span class="bank-label">可用余额 (CNY)</span>
-                <div class="bank-balance" id="bank-balance">¥ 14,820.50</div>
-                <div class="bank-sub">ELOWEN BLACK CARD · 尾号 0419</div>
-              </div>
-              <div class="section-title">近期收支与转账记录</div>
-              <div class="list-group" id="bank-list"></div>
-            </div>
-          </section>
-
-          <section class="app-page" id="page-bank-detail" style="display:none;">
-            <header class="app-header">
-              <h2>账单详情</h2>
-            </header>
-            <div class="app-scroll" id="bank-detail-body"></div>
+            <div class="app-scroll" id="bank-scroll-body"></div>
           </section>
 
           <!-- ==================== 5. 备忘录 ==================== -->
@@ -604,7 +572,7 @@
 
         </main>
 
-        <!-- 社交聊天/朋友圈浮层挂载点 -->
+        <!-- 社交聊天/朋友圈/购物钱包浮层挂载点 -->
         <div id="chat-overlay-root"></div>
 
         <!-- 全局悬浮 返回 / 主屏幕 按钮 -->
@@ -629,5 +597,7 @@
   <script src="js/main.js"></script>
   <script src="apps/chat.js"></script>
   <script src="apps/moments.js"></script>
+  <script src="apps/shop.js"></script>
+  <script src="apps/wallet.js"></script>
 </body>
 </html>
