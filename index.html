@@ -195,43 +195,43 @@
             </div>
           </section>
 
-          <!-- ==================== 1. 社交聊天 ==================== -->
-          <section class="app-page" id="page-chat" style="display:none;">
+          <!-- ==================== 1. 社交聊天（QQ + Kelivo 混合风格） ==================== -->
+          <section class="app-page chat-app-page" id="page-chat" style="display:none;" data-chat-theme="dark">
             <header class="app-header">
               <h2>社交聊天</h2>
-              <div class="header-actions" id="chat-header-actions">
-                <button class="pill-btn" data-placeholder="group-chat" type="button">建群 / 群聊</button>
-              </div>
+              <div class="header-actions" id="chat-header-actions"></div>
             </header>
             <div class="app-scroll">
-              <div class="search-bar-mock">搜索联系人或私密记录…</div>
-              <div class="list-group" id="chat-list"></div>
-              <div class="ext-strip">
-                <button class="ext-chip" data-placeholder="voice-room" type="button">语音通话房</button>
-                <button class="ext-chip" data-placeholder="alt-account" type="button">通讯小号</button>
+              <div class="qq-search-wrap">
+                <input type="text" class="qq-search-input" id="chat-search-input" placeholder="搜索联系人、设定或消息…" />
               </div>
+              <div class="qq-chat-list" id="chat-list"></div>
             </div>
           </section>
 
-          <section class="app-page" id="page-chat-detail" style="display:none;">
-            <header class="app-header">
-              <div class="header-title-stack">
-                <h2 id="chat-detail-name">联系人</h2>
-                <span class="sub-status" id="chat-detail-status">在线 · 静默模式</span>
+          <section class="app-page chat-app-page chat-detail-page" id="page-chat-detail" style="display:none;" data-chat-theme="dark">
+            <div class="chat-bg-layer" id="chat-bg-layer"></div>
+            <header class="app-header chat-detail-header">
+              <div class="chat-header-left">
+                <button class="pill-btn" id="chat-detail-back-btn" type="button">‹ 返回</button>
+                <div class="header-title-stack">
+                  <h2 id="chat-detail-name">联系人</h2>
+                  <span class="sub-status" id="chat-detail-status">在线</span>
+                </div>
               </div>
-              <button class="pill-btn" data-placeholder="chat-profile" type="button">资料</button>
+              <button class="pill-btn" id="chat-detail-menu-btn" type="button">菜单</button>
             </header>
             <div class="chat-stream" id="chat-messages"></div>
             <div class="chat-composer">
-              <div class="chat-tools">
-                <button class="tool-tag" data-placeholder="chat-file" type="button">文件</button>
-                <button class="tool-tag" data-placeholder="chat-voice" type="button">语音</button>
-                <button class="tool-tag" data-placeholder="chat-gallery" type="button">图库</button>
-                <button class="tool-tag" data-placeholder="chat-gift" type="button">礼物</button>
-                <button class="tool-tag" data-placeholder="chat-transfer" type="button">转账</button>
-              </div>
+              <div class="chat-reply-bar" id="chat-reply-bar" style="display:none;"></div>
+              <div class="chat-emoji-tray" id="chat-emoji-tray" style="display:none;"></div>
               <div class="chat-input-row">
-                <input type="text" id="chat-input" placeholder="输入悄悄话…" />
+                <button class="chat-tool-icon" id="chat-emoji-btn" type="button" title="表情">☺</button>
+                <label class="chat-tool-icon" for="chat-img-upload-input" title="上传图片预览">🖼
+                  <input class="upload-file-input" id="chat-img-upload-input" type="file" accept="image/*" />
+                </label>
+                <button class="chat-tool-icon" id="chat-voice-btn" type="button" title="语音（占位）">🎙</button>
+                <input type="text" id="chat-input" placeholder="发消息…" />
                 <button id="chat-send-btn" class="send-btn" type="button">发送</button>
               </div>
             </div>
@@ -626,6 +626,9 @@
 
         </main>
 
+        <!-- 社交聊天浮层挂载点（设置面板 / 添加联系人 / 消息长按菜单） -->
+        <div id="chat-overlay-root"></div>
+
         <!-- 全局悬浮 返回 / 主屏幕 按钮 -->
         <nav class="floating-nav" id="floating-nav" aria-label="全局导航">
           <button class="fnav-btn" id="btn-global-back" type="button" title="返回上一页">
@@ -646,5 +649,6 @@
   </div>
 
   <script src="js/main.js"></script>
+  <script src="apps/chat.js"></script>
 </body>
 </html>
