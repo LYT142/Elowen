@@ -49,16 +49,40 @@
 不要编造联系人未提供的完整背景。`;
 
   function getDefaultPersona() {
-    return { name: "", traits: "", scenario: "", speech_examples: "", location: "" };
+    return {
+      name: "",
+      description: "",
+      personality: "",
+      traits: "",
+      scenario: "",
+      mes_example: "",
+      speech_examples: "",
+      location: "",
+      character_book: null
+    };
   }
 
   function normalizeCard(card) {
+    const raw = card && typeof card === "object" ? card : {};
+    const name = String(raw.name || "").trim();
+    const personality = String(raw.personality || "").trim();
+    const description = String(raw.description || "").trim();
+    const traits = String(raw.traits || [personality, description].filter(Boolean).join("\n\n")).trim();
+    const scenario = String(raw.scenario || "").trim();
+    const mes_example = String(raw.mes_example || raw.speech_examples || "").trim();
+    const speech_examples = String(raw.speech_examples || raw.mes_example || "").trim();
+    const location = String(raw.location || "").trim();
+    const character_book = raw.character_book && typeof raw.character_book === "object" ? raw.character_book : null;
     return {
-      name: String((card && card.name) || "").trim(),
-      traits: String((card && card.traits) || "").trim(),
-      scenario: String((card && card.scenario) || "").trim(),
-      speech_examples: String((card && card.speech_examples) || "").trim(),
-      location: String((card && card.location) || "").trim()
+      name,
+      description,
+      personality,
+      traits,
+      scenario,
+      mes_example,
+      speech_examples,
+      location,
+      character_book
     };
   }
 
@@ -210,7 +234,8 @@
             "记下这些并不是为了回头炫耀自己有多清醒，只是怕时间走得太快，把本来属于自己的那点手感磨平了。"
           ].join("\n\n")
         }
-      ]
+      ],
+      chatImages: []
     };
   }
 
@@ -226,7 +251,8 @@
       return {
         photos: Array.isArray(parsed.photos) ? parsed.photos : createDefaultMediaLibrary().photos,
         tracks: Array.isArray(parsed.tracks) ? parsed.tracks : createDefaultMediaLibrary().tracks,
-        docs: Array.isArray(parsed.docs) ? parsed.docs : createDefaultMediaLibrary().docs
+        docs: Array.isArray(parsed.docs) ? parsed.docs : createDefaultMediaLibrary().docs,
+        chatImages: Array.isArray(parsed.chatImages) ? parsed.chatImages : []
       };
     } catch (_) {
       return createDefaultMediaLibrary();
@@ -437,11 +463,11 @@
         { id: "sch_s1", date: todayIso, time: "10:00", title: "核对本周日常事项", note: "买牛奶、整理桌面资料" },
         { id: "sch_s2", date: todayIso, time: "16:30", title: "提交阶段报告", note: "发送邮件确认附件" }
       ],
-      contacts: [
-        { id: "c_assistant", name: "日常备忘助手", relation: "系统工具", unread: 0 },
-        { id: "c_parcel", name: "快递驿站通知", relation: "生活服务", unread: 1 },
-        { id: "c_property", name: "社区物业", relation: "便民联系", unread: 0 }
-      ],
+      // 空壳模式下社交聊天联系人为空（不预先填充伪联系人）
+      contacts: [],
+      chatThreads: {},
+      worldbooks: [],
+      includeSelfAsContact: false,
       notes: [
         {
           id: "shell-n1",
@@ -469,16 +495,10 @@
         { mediaId: "media_m2", note: "干净的室外雨声底噪。" },
         { mediaId: "media_m3", note: "适合翻看资料或休息。" }
       ],
-      // 空壳模式下不生成批注，阅读器保持纯文本
       reader: {
         docRefId: "media_d0",
         progress: "0%",
         annotationsByDoc: {}
-      },
-      messages: {
-        c_assistant: [{ from: "them", type: "text", content: "今日待办：买牛奶、周四交报告。", time: "09:20" }],
-        c_parcel: [{ from: "them", type: "text", content: "您的包裹已到达3号驿站货架，请凭取件码领取。", time: "15:10" }],
-        c_property: [{ from: "them", type: "text", content: "本周六上午例行检查楼道照明，如有不便请多包涵。", time: "昨天" }]
       },
       weatherTone: "出门记得看一眼风向与温度，按需增减外套。"
     };
@@ -497,7 +517,10 @@
     if (typeof w.theme.radius !== "number") w.theme.radius = 16;
     if (!Array.isArray(w.layout) || w.layout.length === 0) w.layout = fallback.layout;
     if (!Array.isArray(w.schedule)) w.schedule = fallback.schedule;
-    if (!Array.isArray(w.contacts)) w.contacts = fallback.contacts;
+    if (!Array.isArray(w.contacts)) w.contacts = [];
+    if (!w.chatThreads || typeof w.chatThreads !== "object") w.chatThreads = {};
+    if (!Array.isArray(w.worldbooks)) w.worldbooks = [];
+    if (typeof w.includeSelfAsContact !== "boolean") w.includeSelfAsContact = false;
     if (!Array.isArray(w.notes)) w.notes = fallback.notes;
     if (!w.photoAnnotations || typeof w.photoAnnotations !== "object") w.photoAnnotations = fallback.photoAnnotations;
     if (!Array.isArray(w.playlist)) w.playlist = fallback.playlist;
@@ -509,7 +532,6 @@
         w.reader.annotationsByDoc = {};
       }
     }
-    if (!w.messages || typeof w.messages !== "object") w.messages = fallback.messages;
     if (!w.weatherTone) w.weatherTone = fallback.weatherTone;
     return w;
   }
@@ -651,6 +673,37 @@
     return decodeURIComponent(pct);
   }
 
+  function normalizeCharacterBook(rawBook) {
+    if (!rawBook || typeof rawBook !== "object") return null;
+    const rawEntries = Array.isArray(rawBook.entries)
+      ? rawBook.entries
+      : (rawBook.entries && typeof rawBook.entries === "object" ? Object.values(rawBook.entries) : []);
+    const entries = rawEntries
+      .filter((e) => e && typeof e === "object" && String(e.content || "").trim())
+      .map((e, idx) => {
+        const keys = Array.isArray(e.keys)
+          ? e.keys.map((k) => String(k || "").trim()).filter(Boolean)
+          : (typeof e.key === "string" ? e.key.split(/[,，]/).map((k) => k.trim()).filter(Boolean) : []);
+        const secKeys = Array.isArray(e.secondary_keys)
+          ? e.secondary_keys.map((k) => String(k || "").trim()).filter(Boolean)
+          : (Array.isArray(e.keysecondary) ? e.keysecondary.map((k) => String(k || "").trim()).filter(Boolean) : []);
+        return {
+          id: `emb_${e.id ?? idx}_${fnv1aHash(String(e.comment || keys[0] || "") + String(e.content || "").slice(0, 32))}`,
+          comment: String(e.comment || e.name || keys[0] || `条目 ${idx + 1}`).trim(),
+          keys,
+          secondary_keys: secKeys,
+          content: String(e.content || "").trim(),
+          constant: Boolean(e.constant),
+          enabled: e.disable === true ? false : (e.enabled !== false),
+          selective: Boolean(e.selective)
+        };
+      });
+    return {
+      name: String(rawBook.name || "角色卡世界书").trim(),
+      entries
+    };
+  }
+
   function mapCharacterJsonToCard(rawJson) {
     if (!rawJson || typeof rawJson !== "object") throw new Error("角色卡 JSON 结构无效");
     const src = rawJson.data && typeof rawJson.data === "object" ? rawJson.data : rawJson;
@@ -661,12 +714,18 @@
     const rawScenario = String(src.scenario || rawJson.scenario || "").trim();
     const rawExamples = String(src.mes_example || rawJson.mes_example || "").trim();
     const location = extractLocationFromDescription(description);
+    const character_book = normalizeCharacterBook(src.character_book || rawJson.character_book);
+
     return {
       name,
+      description: truncateField(description, 2000),
+      personality: truncateField(personality, 1000),
       traits: truncateField(rawTraits, 2000),
       scenario: truncateField(rawScenario, 500),
+      mes_example: truncateField(rawExamples, 1000),
       speech_examples: truncateField(rawExamples, 1000),
-      location
+      location,
+      character_book
     };
   }
 
@@ -762,7 +821,6 @@ ${paragraphListText}`;
   function pickExactQuoteFromParagraph(text) {
     const clean = String(text || "").trim();
     if (!clean) return "";
-    // 优先取包含标点切分出的实质分句
     const clauses = clean
       .split(/(?<=[，。；！？、,.!?;])/)
       .map((s) => s.trim())
@@ -778,7 +836,6 @@ ${paragraphListText}`;
     if (!paragraphs || paragraphs.length === 0 || isShellMode(card)) return [];
 
     const v = extractPersonaVoice(card);
-    // 按内容长度挑选最有信息量的段落，控制 3–6 条且尽量分布均匀
     const targetCount = Math.min(Math.max(3, Math.min(5, paragraphs.length)), 6, paragraphs.length);
     const step = paragraphs.length / targetCount;
     const chosenIndices = [];
@@ -856,20 +913,13 @@ ${paragraphListText}`;
       const comment = String(item.comment || "").trim();
       const pObj = pMap.get(pIdx);
 
-      if (!pObj) {
-        console.warn("[Elowen][ReaderAnnotation] 无效 paragraph_index，已丢弃:", item);
-        return;
-      }
-      if (!quote || pObj.text.indexOf(quote) === -1) {
-        console.warn(`[Elowen][ReaderAnnotation] quote 未在段落 [${pIdx}] 中逐字匹配，已丢弃:`, quote);
-        return;
-      }
+      if (!pObj) return;
+      if (!quote || pObj.text.indexOf(quote) === -1) return;
       if (!comment) return;
 
       valid.push({ paragraph_index: pIdx, quote, comment });
     });
 
-    // 若超过 6 条，按段落顺序均匀抽样 6 条
     if (valid.length <= 6) return valid;
     const sampled = [];
     const step = valid.length / 6;
@@ -879,7 +929,7 @@ ${paragraphListText}`;
     return sampled;
   }
 
-  /* -------------------- 7. 世界初始化包生成（每卡只执行一次） -------------------- */
+  /* -------------------- 7. 世界初始化包生成 -------------------- */
   function extractPersonaVoice(card) {
     const c = normalizeCard(card);
     const firstTrait = c.traits ? c.traits.split(/[，,、\n\s]+/).filter(Boolean)[0] : "";
@@ -977,13 +1027,6 @@ ${paragraphListText}`;
       }
     ];
 
-    const contacts = [
-      { id: "c_1", name: v.name, relation: "本人随手备忘", unread: 0 },
-      { id: "c_2", name: "林墨", relation: "熟人", unread: 1 },
-      { id: "c_3", name: "沈砚", relation: "旧识", unread: 0 },
-      { id: "c_4", name: "夜间便利店", relation: "常去门店", unread: 0 }
-    ];
-
     const notes = [
       {
         id: `n-${seed}-1`,
@@ -1018,40 +1061,23 @@ ${paragraphListText}`;
       annotationsByDoc: initialDoc ? { [initialDoc.id]: initialAnns } : {}
     };
 
-    const messages = {
-      c_2: [
-        {
-          from: "them",
-          type: "text",
-          content: v.isInsomnia
-            ? `这么晚还没歇着？${v.location ? `${v.location}那边` : "窗外"}刚起雾了。`
-            : "刚路过北街口，给你带了热饮，先放门口柜子上了。",
-          time: "22:50"
-        },
-        {
-          from: "me",
-          type: "text",
-          content: v.firstSpeech || "好，看见了，我把这页记完就过去拿。",
-          time: "22:54"
-        }
-      ],
-      c_3: [{ from: "them", type: "text", content: "上次借你的那份打印页，我夹回牛皮纸袋里了。", time: "19:30" }]
-    };
-
     const weatherTone = v.isRational
       ? `（按当前温湿度判断）${v.location ? `${v.location}周边` : ""}早晚偏凉，出门前确认衣物厚度。`
       : `起风了。${v.location ? `${v.location}` : "窗外"}适合拉高衣领慢慢走一段，别着凉。`;
 
+    // 社交聊天联系人不自动批量生成：新卡初始为空数组，等待用户从世界书勾选 / 手动添加 / 绑定卡
     return {
       theme: { color, wallpaper_desc, font, radius, notification_tone },
       layout: createDefaultLayout(false),
       schedule,
-      contacts,
+      contacts: [],
+      chatThreads: {},
+      worldbooks: [],
+      includeSelfAsContact: false,
       notes,
       photoAnnotations,
       playlist,
       reader,
-      messages,
       weatherTone
     };
   }
@@ -1060,10 +1086,8 @@ ${paragraphListText}`;
     return `请为当前挂载的角色「${card.name}」一次性生成这台手机的初始世界数据，仅输出一个合法 JSON 对象，字段如下：
 {
   "theme": { "color": "#d4d4d8", "wallpaper_desc": "壁纸描述", "font": "sans|serif|mono", "radius": 16, "notification_tone": "通知语气" },
-  "contacts": [{ "id": "c1", "name": "联系人", "relation": "关系", "unread": 1 }],
   "notes": [{ "id": "n1", "title": "标题", "updated": "今天", "body": "正文" }],
   "playlist": [{ "title": "原创曲名", "artist": "艺人", "duration": "04:10", "note": "短评" }],
-  "messages": { "c1": [{ "from": "them", "content": "消息", "time": "22:48" }] },
   "weatherTone": "一句天气提醒的语气模板（不要编造具体温度数字）"
 }`;
   }
@@ -1080,15 +1104,6 @@ ${paragraphListText}`;
       radius: Number.isFinite(Number(themeSrc.radius)) ? Math.min(24, Math.max(8, Number(themeSrc.radius))) : fallback.theme.radius,
       notification_tone: typeof themeSrc.notification_tone === "string" && themeSrc.notification_tone.trim() ? themeSrc.notification_tone.trim() : fallback.theme.notification_tone
     };
-
-    const contacts = Array.isArray(rawPack.contacts) && rawPack.contacts.length >= 2
-      ? rawPack.contacts.slice(0, 5).map((c, idx) => ({
-          id: String((c && c.id) || `c_${idx + 1}`),
-          name: String((c && c.name) || `联系人 ${idx + 1}`),
-          relation: String((c && c.relation) || "通讯录"),
-          unread: Number.isFinite(Number(c && c.unread)) ? Math.max(0, Number(c.unread)) : 0
-        }))
-      : fallback.contacts;
 
     const notes = Array.isArray(rawPack.notes) && rawPack.notes.length >= 1
       ? rawPack.notes.slice(0, 4).map((n, idx) => {
@@ -1124,22 +1139,6 @@ ${paragraphListText}`;
       saveMediaLibrary();
     }
 
-    const messages = {};
-    if (rawPack.messages && typeof rawPack.messages === "object") {
-      Object.keys(rawPack.messages).forEach((threadKey) => {
-        const arr = rawPack.messages[threadKey];
-        if (Array.isArray(arr)) {
-          messages[threadKey] = arr.map((m) => ({
-            from: m && m.from === "me" ? "me" : "them",
-            type: "text",
-            content: String((m && (m.content || m.text)) || ""),
-            time: String((m && m.time) || "23:00")
-          }));
-        }
-      });
-    }
-    if (Object.keys(messages).length === 0) Object.assign(messages, fallback.messages);
-
     const weatherTone = typeof rawPack.weatherTone === "string" && rawPack.weatherTone.trim()
       ? rawPack.weatherTone.trim()
       : fallback.weatherTone;
@@ -1148,12 +1147,14 @@ ${paragraphListText}`;
       theme,
       layout: fallback.layout,
       schedule: fallback.schedule,
-      contacts,
+      contacts: [],
+      chatThreads: {},
+      worldbooks: [],
+      includeSelfAsContact: false,
       notes,
       photoAnnotations: fallback.photoAnnotations,
       playlist,
       reader: fallback.reader,
-      messages,
       weatherTone
     };
   }
@@ -1161,7 +1162,6 @@ ${paragraphListText}`;
   async function initializeWorldForCard(card) {
     const finalPrompt = buildSystemPrompt(card);
     const userPrompt = buildWorldInitUserPrompt(card);
-    console.log("[Elowen][WorldInit] finalPrompt:", finalPrompt);
 
     const { endpoint, apiKey, model } = state.llmConfig;
     if (endpoint && apiKey && model) {
@@ -1199,7 +1199,6 @@ ${paragraphListText}`;
     if (!card.name) {
       globalState.activeCardId = null;
       persistGlobalIndex();
-      state.activeChatId = null;
       state.activeTrackIndex = 0;
       state.musicPlaying = false;
       state.expandedAnnotationParagraphs.clear();
@@ -1223,7 +1222,9 @@ ${paragraphListText}`;
 
     globalState.activeCardId = cardId;
     persistCardArchive(cardId);
-    state.activeChatId = null;
+    if (window.ElowenChat && typeof window.ElowenChat.syncBoundContactsAcrossAllCards === "function") {
+      window.ElowenChat.syncBoundContactsAcrossAllCards(cardId);
+    }
     state.activeTrackIndex = 0;
     state.musicPlaying = false;
     state.expandedAnnotationParagraphs.clear();
@@ -1239,7 +1240,6 @@ ${paragraphListText}`;
     if (!globalState.cards[cardId]) return null;
     globalState.activeCardId = cardId;
     persistGlobalIndex();
-    state.activeChatId = null;
     state.activeTrackIndex = 0;
     state.musicPlaying = false;
     state.expandedAnnotationParagraphs.clear();
@@ -1255,7 +1255,6 @@ ${paragraphListText}`;
     draggingWidgetIndex: null,
     realityBattery: null,
     realityWeather: null,
-    activeChatId: null,
     activeMomentId: null,
     musicPlaying: false,
     activeTrackIndex: 0,
@@ -1269,10 +1268,9 @@ ${paragraphListText}`;
     recentActivityByApp: { notes: "", music: "", reader: "", chat: "" },
     crossAppCounter: 0,
     uploadedDocIds: { notes: null, reader: null },
-    // 批注折叠状态仅存内存（不持久化，每次打开重新折叠）
     expandedAnnotationParagraphs: new Set(),
-    generating: { worldInit: false, notes: false, music: false, reader: false, chat: false },
-    statusHints: { notes: "", music: "", reader: "", chat: "" },
+    generating: { worldInit: false, notes: false, music: false, reader: false },
+    statusHints: { notes: "", music: "", reader: "" },
     settings: { silentGrowth: true, nightCurtain: true, whisperLog: false, lowBatteryGuard: true }
   };
 
@@ -2097,45 +2095,6 @@ ${paragraphListText}`;
     downloadTextFile(`${card.name || "shell"}_schedule.ics`, lines.join("\r\n"), "text/calendar");
   }
 
-  function parseVcardAndImport(vcfText) {
-    const world = getActiveWorld();
-    if (!Array.isArray(world.contacts)) world.contacts = [];
-    const cards = String(vcfText || "").split(/BEGIN:VCARD/i).slice(1);
-    let count = 0;
-
-    cards.forEach((blk) => {
-      const fnMatch = blk.match(/FN[^:]*:([^\r\n]+)/i);
-      const noteMatch = blk.match(/NOTE[^:]*:([^\r\n]+)/i);
-      const name = fnMatch ? fnMatch[1].trim() : "";
-      if (!name) return;
-      const cid = `c_vcf_${fnv1aHash(name)}_${count}`;
-      if (!world.contacts.some((c) => c.name === name)) {
-        world.contacts.push({
-          id: cid,
-          name,
-          relation: noteMatch ? noteMatch[1].trim() : "vCard 导入",
-          unread: 0
-        });
-        count += 1;
-      }
-    });
-
-    if (count > 0) {
-      saveActiveWorld();
-      renderChatList();
-    }
-    return count;
-  }
-
-  function exportWorldToVcard() {
-    const world = getActiveWorld();
-    const card = getActiveCard();
-    const blocks = (world.contacts || []).map((c) =>
-      ["BEGIN:VCARD", "VERSION:3.0", `FN:${c.name}`, `NOTE:${c.relation || ""}`, "END:VCARD"].join("\r\n")
-    );
-    downloadTextFile(`${card.name || "shell"}_contacts.vcf`, blocks.join("\r\n"), "text/vcard");
-  }
-
   function downloadTextFile(filename, text, mime) {
     const blob = new Blob([text], { type: `${mime};charset=utf-8` });
     const url = URL.createObjectURL(blob);
@@ -2193,7 +2152,9 @@ ${paragraphListText}`;
     renderDesktopWorldTheme();
     renderDesktopWidgets();
     renderWeatherWorld();
-    renderChatList();
+    if (window.ElowenChat && typeof window.ElowenChat.renderList === "function") {
+      window.ElowenChat.renderList();
+    }
     renderNotes();
     renderMusic();
     renderStudy();
@@ -2237,7 +2198,7 @@ ${paragraphListText}`;
     if (["notes", "music", "reader", "chat"].includes(genAlias)) state.currentGenApp = genAlias;
 
     if (appKey === "settings") renderSettings();
-    if (appKey === "chat") renderChatList();
+    if (appKey === "chat" && window.ElowenChat) window.ElowenChat.renderList();
     if (appKey === "notes") renderNotes();
     if (appKey === "music") renderMusic();
     if (appKey === "gallery") renderGallery();
@@ -2246,7 +2207,6 @@ ${paragraphListText}`;
     if (appKey === "weather") renderWeatherWorld();
     if (appKey === "health") renderHealth();
     if (appKey === "study") {
-      // 每次打开阅读 APP 时重新折叠，不持久化展开状态
       state.expandedAnnotationParagraphs.clear();
       openActiveBookInReader();
     }
@@ -2259,11 +2219,6 @@ ${paragraphListText}`;
       "voice-room": { header: "语音通话房", badge: "VOICE", title: "夜间低噪语音室", desc: "用于模拟实时语音连线、环境白噪音混音与静音陪伴模式。", meta: ["采样：单声道温暖底噪", "状态：界面入口就绪"] },
       "alt-account": { header: "通讯小号", badge: "ALT-ID", title: "只读小号 · 影子视窗", desc: "切换至匿名或备份小号身份，查看不同的朋友圈权限与未公开草稿。", meta: ["当前账号：Elowen_Main", "备用账号：Shadow_0419"] },
       "chat-profile": { header: "联系人档案", badge: "PROFILE", title: "关系档案与亲密刻度", desc: "展示联系人备注、共同记忆碎片、专属铃声以及隐藏事件。", meta: ["可见度：私密", "状态：随世界书与对话生长"] },
-      "chat-file": { header: "发送文件", badge: "FILE", title: "文件传输抽屉", desc: "支持在对话中直接投递备忘录手稿、歌单或加密压缩包。", meta: ["格式：.md / .txt / .mono", "状态：已预留"] },
-      "chat-voice": { header: "发送语音", badge: "AUDIO", title: "语音条录制器", desc: "按住录制模拟语音条，附带实时声波纹与自动文字转写。", meta: ["时长上限：60秒", "状态：已预留"] },
-      "chat-gallery": { header: "图库选图", badge: "IMAGE", title: "从暗房相册发送影像", desc: "直接选取黑白相册内的胶片色块发送至聊天窗口。", meta: ["来源：本地相册", "状态：已预留"] },
-      "chat-gift": { header: "赠送礼物", badge: "GIFT", title: "心意小物橱窗", desc: "可挑选钢笔、旧书、热饮或胶卷等礼物卡片送给联系人。", meta: ["包装：牛皮纸 + 细麻绳", "状态：已预留"] },
-      "chat-transfer": { header: "虚拟转账", badge: "PAY", title: "零钱转账面板", desc: "向联系人发出带有附言的虚拟转账卡片，并自动同步至钱包账单。", meta: ["关联账户：ELOWEN BLACK CARD", "状态：已预留"] },
       "forum": { header: "隐秘论坛", badge: "FORUM", title: "城北夜间匿名版", desc: "黑白极简BBS风格社区，浏览都市怪谈、旧物交换与深夜电台点歌帖。", meta: ["在线人数：19", "版规：禁止喧哗"] },
       "virtual-circle": { header: "虚拟朋友圈", badge: "FEED+", title: "时间线深度扩展", desc: "支持筛选分组可见动态、定时发送与夜间心情标签。", meta: ["当前状态：已实现基础点赞"] },
       "takeout": { header: "深夜外卖", badge: "FOOD", title: "24小时热食与热饮外送", desc: "点选盐面包、黑芝麻糊或热乌龙茶，追踪配送骑手在雨夜地图上的移动。", meta: ["配送范围：静安巷方圆 3 公里", "状态：已预留"] },
@@ -2299,7 +2254,7 @@ ${paragraphListText}`;
     showPage("page-placeholder", true);
   }
 
-  /* -------------------- 16. 统一生成驱动（便签/音乐/阅读/消息） -------------------- */
+  /* -------------------- 16. 统一生成驱动（便签/音乐/阅读） -------------------- */
   function getCrossAppContextHint(targetApp) {
     const prev = state.lastGenApp;
     if (!prev || prev === targetApp) return "";
@@ -2341,22 +2296,12 @@ ${paragraphListText}`;
       const paragraphs = (payload && Array.isArray(payload.paragraphs)) ? payload.paragraphs : [];
       return `${buildReaderAnnotationUserPrompt(getActiveCard(), paragraphs)}${crossHint}`;
     }
-    if (appKey === "chat") {
-      const thread = String((payload && payload.thread) || "Elowen");
-      const userMsg = String((payload && payload.userMessage) || "").trim();
-      if (userMsg) {
-        return `联系人会话「${thread}」刚收到用户的消息：「${userMsg}」。请回复一条消息，不要编造联系人背景，仅输出：\n<phone_message thread="${escapeAttr(thread)}" from="${escapeAttr(thread)}">消息正文</phone_message>${crossHint}`;
-      }
-      return `请在联系人会话「${thread}」中发来一条简短日常动态，不要编造联系人完整背景，仅输出：\n<phone_message thread="${escapeAttr(thread)}" from="${escapeAttr(thread)}">消息正文</phone_message>${crossHint}`;
-    }
     return "";
   }
 
   async function callUnifiedEngine(appKey, userPrompt, fallbackBuilder) {
     const activeCard = getActiveCard();
     const finalPrompt = buildSystemPrompt(activeCard);
-    console.log(`[Elowen][${appKey}] finalPrompt:`, finalPrompt);
-    console.log(`[Elowen][${appKey}] userPrompt:`, userPrompt);
 
     const { endpoint, apiKey, model } = state.llmConfig;
     let rawOutput = "";
@@ -2405,186 +2350,8 @@ ${paragraphListText}`;
       note: (inner.match(/<now_playing_note>([\s\S]*?)<\/now_playing_note>/i) || [])[1]?.trim() || inner.trim()
     };
   }
-  function parsePhoneMessageXml(rawText) {
-    const match = String(rawText || "").match(/<phone_message\b([^>]*)>([\s\S]*?)<\/phone_message>/i);
-    if (!match) return null;
-    return { body: (match[2] || "").trim() };
-  }
 
-  /* -------------------- 17. 社交聊天 -------------------- */
-  function generateFallbackChatMessage(card, threadName, userMsg) {
-    if (isShellMode(card)) {
-      const neutral = userMsg ? "收到了，我一会儿看一下。" : "下班路过超市，需要带牛奶吗？";
-      return `<phone_message thread="${escapeAttr(threadName)}" from="${escapeAttr(threadName)}">${neutral}</phone_message>`;
-    }
-    const v = extractPersonaVoice(card);
-    const reply = userMsg
-      ? (v.isRational ? "看到了。先把要点记着，晚点细说。" : `${v.firstSpeech ? v.firstSpeech + " " : ""}刚收到你的消息，先顾好眼前这件吧。`)
-      : (v.firstSpeech || "忙完手边那阵再歇，别硬撑。");
-    return `<phone_message thread="${escapeAttr(threadName)}" from="${escapeAttr(threadName)}">${reply}</phone_message>`;
-  }
-
-  async function requestChatMessageGeneration(userMsg) {
-    if (!state.activeChatId || state.generating.chat) return;
-    const world = getActiveWorld();
-    const contact = (world.contacts || []).find((c) => c.id === state.activeChatId);
-    if (!contact) return;
-
-    state.generating.chat = true;
-    renderChatComposerMeta();
-    const userPrompt = buildUserPromptForApp("chat", { thread: contact.name, userMessage: userMsg });
-    const { rawOutput } = await callUnifiedEngine("chat", userPrompt, (activeCard) =>
-      generateFallbackChatMessage(activeCard, contact.name, userMsg)
-    );
-    const parsed = parsePhoneMessageXml(rawOutput);
-    const bodyText = (parsed && parsed.body) || rawOutput.trim();
-    const hm = realityBridge.now().hm;
-
-    if (!world.messages[contact.id]) world.messages[contact.id] = [];
-    world.messages[contact.id].push({ from: "them", type: "text", content: bodyText, time: hm });
-    saveActiveWorld();
-    recordAppActivity("chat", `${contact.name}: ${bodyText}`);
-    state.generating.chat = false;
-
-    if (state.activeChatId === contact.id) {
-      renderChatMessages(contact);
-      renderChatComposerMeta();
-    }
-    renderChatList();
-  }
-
-  function renderChatList() {
-    const listEl = document.getElementById("chat-list");
-    if (!listEl) return;
-    const headerActions = document.getElementById("chat-header-actions");
-    if (headerActions) {
-      headerActions.innerHTML = `
-        <label class="pill-btn" style="cursor:pointer;">导入vCard
-          <input type="file" id="chat-import-vcf" accept=".vcf,text/vcard" style="display:none;" />
-        </label>
-        <button class="pill-btn" id="chat-export-vcf" type="button">导出</button>
-      `;
-      document.getElementById("chat-import-vcf").addEventListener("change", (e) => {
-        const f = e.target.files && e.target.files[0];
-        if (!f) return;
-        const r = new FileReader();
-        r.onload = (ev) => {
-          const n = parseVcardAndImport(ev.target.result);
-          showInPhoneToast(`已导入 ${n} 位联系人至当前卡 world`);
-        };
-        r.readAsText(f, "UTF-8");
-      });
-      document.getElementById("chat-export-vcf").addEventListener("click", exportWorldToVcard);
-    }
-
-    const world = getActiveWorld();
-    const contacts = world.contacts || [];
-    const threads = world.messages || {};
-
-    listEl.innerHTML = contacts
-      .map((c) => {
-        const msgs = threads[c.id] || [];
-        const lastMsg = msgs[msgs.length - 1];
-        const preview = lastMsg ? lastMsg.content : `${c.relation} · 暂无新消息`;
-        const time = lastMsg ? lastMsg.time : "静默";
-        return `
-          <button class="list-card" data-chat-id="${escapeAttr(c.id)}" type="button">
-            <span class="avatar-mono">${escapeHtml((c.name || "?").slice(0, 1))}</span>
-            <span class="card-main">
-              <div class="card-title">${escapeHtml(c.name)} <span style="font-size:11px;color:var(--text-muted);font-weight:400;">· ${escapeHtml(c.relation)}</span></div>
-              <div class="card-sub">${escapeHtml(preview)}</div>
-            </span>
-            <span class="card-meta">
-              <div>${escapeHtml(time)}</div>
-              ${c.unread > 0 ? `<span class="unread-badge">${c.unread}</span>` : ""}
-            </span>
-          </button>`;
-      })
-      .join("");
-  }
-
-  document.getElementById("chat-list").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-chat-id]");
-    if (btn) openChatDetail(btn.getAttribute("data-chat-id"));
-  });
-
-  function renderChatComposerMeta() {
-    const toolsBar = document.querySelector("#page-chat-detail .chat-tools");
-    if (!toolsBar) return;
-    let genBtn = document.getElementById("chat-gen-msg-btn");
-    if (!genBtn) {
-      genBtn = document.createElement("button");
-      genBtn.id = "chat-gen-msg-btn";
-      genBtn.className = "tool-tag";
-      genBtn.type = "button";
-      genBtn.style.borderColor = "var(--border-strong)";
-      genBtn.style.color = "var(--text-primary)";
-      toolsBar.prepend(genBtn);
-      genBtn.addEventListener("click", () => requestChatMessageGeneration(""));
-    }
-    const card = getActiveCard();
-    genBtn.disabled = state.generating.chat;
-    genBtn.textContent = state.generating.chat ? "生成中…" : isShellMode(card) ? "生成中性来信" : `生成(${card.name})`;
-  }
-
-  function openChatDetail(chatId) {
-    const world = getActiveWorld();
-    const contact = (world.contacts || []).find((c) => c.id === chatId);
-    if (!contact) return;
-    if (contact.unread > 0) {
-      contact.unread = 0;
-      saveActiveWorld();
-      renderChatList();
-    }
-    state.activeChatId = chatId;
-    state.currentGenApp = "chat";
-    const card = getActiveCard();
-    document.getElementById("chat-detail-name").textContent = contact.name;
-    document.getElementById("chat-detail-status").textContent = isShellMode(card)
-      ? `${contact.relation} · 空壳模式`
-      : `${contact.relation} · 存档：${card.name}`;
-    renderChatMessages(contact);
-    renderChatComposerMeta();
-    showPage("page-chat-detail", true);
-  }
-
-  function renderChatMessages(contact) {
-    const box = document.getElementById("chat-messages");
-    const world = getActiveWorld();
-    const msgs = (world.messages && world.messages[contact.id]) || [];
-    if (msgs.length === 0) {
-      box.innerHTML = `<div class="note-gen-hint" style="text-align:center;margin-top:24px;">暂无消息记录，发送消息或点击下方「生成」开始对话。</div>`;
-      return;
-    }
-    box.innerHTML = msgs
-      .map((m) => `<div class="msg-row ${m.from === "me" ? "me" : "them"}"><div class="msg-bubble">${escapeHtml(m.content || "")}</div><span class="msg-time">${escapeHtml(m.time || "")}</span></div>`)
-      .join("");
-    box.scrollTop = box.scrollHeight;
-  }
-
-  function sendChatMessage() {
-    const input = document.getElementById("chat-input");
-    const text = input.value.trim();
-    if (!text || !state.activeChatId) return;
-    const world = getActiveWorld();
-    const contact = (world.contacts || []).find((c) => c.id === state.activeChatId);
-    if (!contact) return;
-
-    const hm = realityBridge.now().hm;
-    if (!world.messages[contact.id]) world.messages[contact.id] = [];
-    world.messages[contact.id].push({ from: "me", type: "text", content: text, time: hm });
-    saveActiveWorld();
-    input.value = "";
-    renderChatMessages(contact);
-    renderChatList();
-    requestChatMessageGeneration(text);
-  }
-  document.getElementById("chat-send-btn").addEventListener("click", sendChatMessage);
-  document.getElementById("chat-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") sendChatMessage();
-  });
-
-  /* -------------------- 18. 备忘录 -------------------- */
+  /* -------------------- 17. 备忘录 -------------------- */
   function extractSummaryBulletsFromText(rawText) {
     return String(rawText || "")
       .split(/\n+|(?<=[。！？.!?])\s*/)
@@ -2770,7 +2537,7 @@ ${paragraphListText}`;
     });
   }
 
-  /* -------------------- 19. 音乐 App -------------------- */
+  /* -------------------- 18. 音乐 App -------------------- */
   function generateFallbackMusic(card, moodHint) {
     if (isShellMode(card)) {
       return `<phone_music track="White Noise Loop" artist="Ambient Archive" source="card_recommended">\n  <now_playing_note>干净的白噪音底噪。</now_playing_note>\n</phone_music>`;
@@ -2901,7 +2668,7 @@ ${paragraphListText}`;
     renderDesktopWidgets();
   });
 
-  /* -------------------- 20. 学习 / 阅读 App（基于角色卡人格的折叠式批注） -------------------- */
+  /* -------------------- 19. 学习 / 阅读 App（基于角色卡人格的折叠式批注） -------------------- */
   function getCurrentReaderDoc() {
     const world = getActiveWorld();
     const readerState = world.reader || {};
@@ -2926,7 +2693,6 @@ ${paragraphListText}`;
     }
     world.reader.docRefId = doc.id;
 
-    // 空壳模式下不生成批注，阅读器保持纯文本
     if (isShellMode(card)) {
       state.statusHints.reader = "空壳模式：阅读器保持纯文本，不生成角色批注。";
       renderStudy();
@@ -2957,9 +2723,7 @@ ${paragraphListText}`;
       if (jsonMatch) {
         parsedArray = JSON.parse(jsonMatch[0]);
       }
-    } catch (err) {
-      console.warn("[Elowen][ReaderAnnotation] 模型返回非合法 JSON，回退本地批注生成:", err);
-    }
+    } catch (_) {}
 
     let validAnnotations = validateAndSampleAnnotations(parsedArray, paragraphs);
     if (validAnnotations.length === 0) {
@@ -2987,7 +2751,6 @@ ${paragraphListText}`;
       return escapeHtml(paragraphText);
     }
 
-    // 收集该段内所有逐字匹配到的非重叠区间 [start, end]
     const ranges = [];
     annotationsForParagraph.forEach((ann) => {
       const idx = paragraphText.indexOf(ann.quote);
@@ -3031,7 +2794,6 @@ ${paragraphListText}`;
     const paragraphs = doc ? splitDocIntoParagraphs(doc.content) : [];
     const docAnnotations = (!shell && doc && world.reader && world.reader.annotationsByDoc && world.reader.annotationsByDoc[doc.id]) || [];
 
-    // 按 paragraph_index 分组
     const annsByPara = new Map();
     if (!shell) {
       docAnnotations.forEach((ann) => {
@@ -3156,7 +2918,7 @@ ${paragraphListText}`;
     });
   }
 
-  /* -------------------- 21. 相册 App -------------------- */
+  /* -------------------- 20. 相册 App -------------------- */
   function renderGallery() {
     const headerActions = document.getElementById("gallery-header-actions");
     if (headerActions) {
@@ -3248,7 +3010,7 @@ ${paragraphListText}`;
     showPage("page-gallery-detail", true);
   });
 
-  /* -------------------- 22. 日历与文件 App -------------------- */
+  /* -------------------- 21. 日历与文件 App -------------------- */
   function renderCalendar() {
     const headerActions = document.getElementById("calendar-header-actions");
     if (headerActions) {
@@ -3315,7 +3077,7 @@ ${paragraphListText}`;
       .join("");
   }
 
-  /* -------------------- 23. CHAR / 设置页（唯一世界切换入口） -------------------- */
+  /* -------------------- 22. CHAR / 设置页（唯一世界切换入口） -------------------- */
   let settingsFeedback = "";
   let draftCardOverride = null;
 
@@ -3326,10 +3088,11 @@ ${paragraphListText}`;
       return `<div class="png-parse-report is-error"><strong>解析失败</strong><span>${escapeHtml(rep.error)}</span></div>`;
     }
     const c = rep.card;
+    const wbCount = (c.character_book && Array.isArray(c.character_book.entries)) ? c.character_book.entries.length : 0;
     return `
       <div class="png-parse-report">
         <strong>解析成功（${escapeHtml(rep.sourceChunk)}）· 角色名：${escapeHtml(c.name || "（空）")}</strong>
-        <span>字数：traits ${c.traits.length} · scenario ${c.scenario.length} · speech ${c.speech_examples.length} · location ${c.location.length}</span>
+        <span>字数：traits ${c.traits.length} · scenario ${c.scenario.length} · speech ${c.speech_examples.length} · 世界书条目 ${wbCount}</span>
       </div>`;
   }
 
@@ -3342,7 +3105,7 @@ ${paragraphListText}`;
           <span class="char-swatch" style="background:#71717a;"></span>
           <span class="char-archive-meta">
             <strong>空壳模式（默认中性存档）</strong>
-            <span>不绑定人格 · 界面正常可用</span>
+            <span>不绑定人格 · 社交联系人为空</span>
           </span>
           <button class="pill-btn ${!activeId ? "primary-mono" : ""}" data-switch-card-id="" type="button">${!activeId ? "当前" : "切入"}</button>
         </div>
@@ -3352,13 +3115,13 @@ ${paragraphListText}`;
             const isCurr = cid === activeId;
             const cColor = (entry.world && entry.world.theme && entry.world.theme.color) || "#e4e4e7";
             const notesCount = (entry.world && entry.world.notes && entry.world.notes.length) || 0;
-            const schCount = (entry.world && entry.world.schedule && entry.world.schedule.length) || 0;
+            const contactsCount = (entry.world && entry.world.contacts && entry.world.contacts.length) || 0;
             return `
               <div class="char-archive-item ${isCurr ? "is-current" : ""}">
                 <span class="char-swatch" style="background:${escapeAttr(cColor)};"></span>
                 <span class="char-archive-meta">
                   <strong>${escapeHtml(entry.card.name)}</strong>
-                  <span>便签 ${notesCount} · 日程 ${schCount} · 小组件 ${(entry.world.layout || []).length}</span>
+                  <span>联系人 ${contactsCount} · 便签 ${notesCount} · 小组件 ${(entry.world.layout || []).length}</span>
                 </span>
                 <div class="gen-btn-group">
                   <button class="pill-btn ${isCurr ? "primary-mono" : ""}" data-switch-card-id="${escapeAttr(cid)}" type="button">${isCurr ? "当前" : "切换"}</button>
@@ -3388,6 +3151,19 @@ ${paragraphListText}`;
         ${renderSavedCardsListHtml()}
       </div>
 
+      ${
+        !shell
+          ? `<div class="section-title">当前世界社交聊天选项</div>
+             <div class="persona-panel">
+               <div class="persona-status-bar" style="border-bottom:none;padding-bottom:0;">
+                 <span style="font-size:12px;">把自己（${escapeHtml(getActiveCard().name)}）加为特殊联系人</span>
+                 <button class="toggle-switch ${world.includeSelfAsContact ? "on" : ""}" id="settings-self-contact-toggle" type="button"></button>
+               </div>
+               <div class="note-gen-hint">默认关闭。开启后，会在当前卡的通讯录中增加「${escapeHtml(getActiveCard().name)}」本人分身。</div>
+             </div>`
+          : ""
+      }
+
       <div class="section-title">导入 PNG / 新建或切换角色卡</div>
       <div class="persona-panel" id="persona-mount-panel">
         <div class="persona-status-bar">
@@ -3406,7 +3182,7 @@ ${paragraphListText}`;
           <input class="persona-input" id="persona-name" type="text" placeholder="留空即进入空壳模式，例如：周屿" value="${escapeAttr(p.name)}" />
         </div>
         <div class="persona-field">
-          <label for="persona-traits">性格关键词 traits</label>
+          <label for="persona-traits">性格与描述 traits / description</label>
           <textarea class="persona-textarea" id="persona-traits" placeholder="例如：克制、记仇、口硬心软">${escapeHtml(p.traits)}</textarea>
         </div>
         <div class="persona-field">
@@ -3414,7 +3190,7 @@ ${paragraphListText}`;
           <input class="persona-input" id="persona-scenario" type="text" placeholder="例如：深夜失眠、备考冲刺、雨夜独居" value="${escapeAttr(p.scenario)}" />
         </div>
         <div class="persona-field">
-          <label for="persona-speech">说话风格示例 speech_examples</label>
+          <label for="persona-speech">说话风格示例 mes_example</label>
           <textarea class="persona-textarea" id="persona-speech" placeholder="例如：别吵，先把热水喝了。">${escapeHtml(p.speech_examples)}</textarea>
         </div>
         <div class="persona-field">
@@ -3458,6 +3234,15 @@ ${paragraphListText}`;
         </div>
       </div>
     `;
+
+    const selfToggle = document.getElementById("settings-self-contact-toggle");
+    if (selfToggle && !shell && window.ElowenChat) {
+      selfToggle.addEventListener("click", () => {
+        window.ElowenChat.syncSelfContactForCard(globalState.activeCardId, !world.includeSelfAsContact);
+        window.ElowenChat.renderList();
+        renderSettings();
+      });
+    }
 
     document.getElementById("char-switcher-panel").addEventListener("click", async (e) => {
       const switchBtn = e.target.closest("[data-switch-card-id]");
@@ -3505,9 +3290,13 @@ ${paragraphListText}`;
       const nextCard = {
         name: document.getElementById("persona-name").value,
         traits: document.getElementById("persona-traits").value,
+        description: document.getElementById("persona-traits").value,
+        personality: "",
         scenario: document.getElementById("persona-scenario").value,
         speech_examples: document.getElementById("persona-speech").value,
-        location: document.getElementById("persona-location").value
+        mes_example: document.getElementById("persona-speech").value,
+        location: document.getElementById("persona-location").value,
+        character_book: getActiveCard().character_book || null
       };
       draftCardOverride = nextCard;
       state.generating.worldInit = true;
@@ -3556,7 +3345,7 @@ ${paragraphListText}`;
     });
   }
 
-  /* -------------------- 24. 其余静态应用保留 -------------------- */
+  /* -------------------- 23. 其余静态应用保留 -------------------- */
   const momentsData = [
     {
       id: "m1", author: "Elowen", time: "25分钟前",
@@ -3657,7 +3446,7 @@ ${paragraphListText}`;
     document.getElementById("games-list").innerHTML = `<button class="list-card" data-placeholder="if-branch" type="button"><span class="card-main"><div class="card-title">五子棋 · 对弈棋盘</div><div class="card-sub">预留黑白棋局扩展入口</div></span><span class="card-meta">扩展</span></button>`;
   }
 
-  /* -------------------- 25. 工具函数与启动 -------------------- */
+  /* -------------------- 24. 工具函数与启动 -------------------- */
   function escapeHtml(str) {
     return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
@@ -3668,8 +3457,19 @@ ${paragraphListText}`;
   window.ElowenEngine = {
     globalState,
     mediaLibrary,
+    saveMediaLibrary,
+    persistCardArchive,
+    loadLlmConfig,
     widgetRegistry,
     realityBridge,
+    showPage,
+    goBack,
+    openApp,
+    showInPhoneToast,
+    fnv1aHash,
+    truncateField,
+    escapeHtml,
+    escapeAttr,
     getActiveCard,
     getActiveWorld,
     switchToCharacterCard,
