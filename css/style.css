@@ -1374,8 +1374,8 @@ button {
 }
 
 .chat-empty-state {
-  background: var(--chat-surface);
-  border: 1px dashed var(--chat-border);
+  background: var(--bg-surface);
+  border: 1px dashed var(--border-subtle);
   border-radius: 16px;
   padding: 24px 16px;
   text-align: center;
@@ -1388,12 +1388,12 @@ button {
 .chat-empty-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--chat-text);
+  color: var(--text-primary);
 }
 .chat-empty-desc {
   font-size: 12px;
   line-height: 1.6;
-  color: var(--chat-subtext);
+  color: var(--text-secondary);
 }
 .chat-empty-actions {
   display: flex;
@@ -1855,43 +1855,308 @@ button {
   border-color: rgba(251, 113, 133, 0.25);
 }
 
-/* ==================== 朋友圈 ==================== */
-.moments-cover {
-  background: linear-gradient(160deg, #1b1b1f 0%, #09090a 100%);
-  border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-  padding: 16px;
+/* ==================== 朋友圈（微信朋友圈风格） ==================== */
+.wx-cover {
+  position: relative;
+  height: 174px;
+  margin-bottom: 24px;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.wx-cover-tip {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.72);
+  background: rgba(0, 0, 0, 0.48);
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+.wx-cover-profile {
+  position: absolute;
+  right: 14px;
+  bottom: -16px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 10px;
 }
-.cover-avatar {
-  width: 46px;
-  height: 46px;
-  border-radius: 14px;
+.wx-cover-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+.wx-cover-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 10px;
   background: #f4f4f5;
   color: #09090b;
+  font-size: 20px;
   font-weight: 700;
-  font-size: 18px;
   display: flex;
   align-items: center;
   justify-content: center;
+  border: 2px solid #09090a;
 }
-.cover-meta strong { display: block; font-size: 15px; }
-.cover-meta span { font-size: 11px; color: var(--text-muted); }
 
-.moments-feed {
+.wx-feed-list {
   display: flex;
   flex-direction: column;
+  padding: 0 14px;
+}
+.wx-post-card {
+  display: flex;
+  align-items: flex-start;
   gap: 10px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-subtle);
 }
-.moment-card {
-  background: var(--bg-surface);
+.wx-post-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: #202026;
+  border: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: #f4f4f5;
+  flex-shrink: 0;
+}
+.wx-post-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wx-post-author {
+  font-size: 13px;
+  font-weight: 600;
+  color: #93c5fd;
+}
+.wx-post-text {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wx-img-grid {
+  display: grid;
+  gap: 4px;
+  margin-top: 2px;
+}
+.wx-img-grid.cols-1 {
+  grid-template-columns: minmax(0, 210px);
+}
+.wx-img-grid.cols-2 {
+  grid-template-columns: repeat(2, 1fr);
+  max-width: 210px;
+}
+.wx-img-grid.cols-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+.wx-img-thumb {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 6px;
+  overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: 14px;
-  padding: 13px;
 }
+.wx-img-grid.cols-1 .wx-img-thumb {
+  aspect-ratio: 4 / 3;
+}
+.wx-img-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.wx-img-placeholder {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #17171b;
+  border: 1px dashed var(--border-strong);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wx-ph-badge {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+}
+.wx-ph-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.wx-post-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+.wx-post-time-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.wx-del-btn {
+  font-size: 11px;
+  color: #93c5fd;
+}
+.wx-post-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wx-act-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.wx-act-btn.is-liked {
+  color: #fb7185;
+  border-color: rgba(251, 113, 133, 0.35);
+}
+
+.wx-interactions-box {
+  background: #16161a;
+  border-radius: 8px;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+.wx-likes-row {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #93c5fd;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.wx-likes-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.wx-comments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.wx-comment-item {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.wx-comment-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.wx-comment-item.is-indented {
+  padding-left: 14px;
+  border-left: 1.5px solid rgba(147, 197, 253, 0.35);
+}
+.wx-comment-item strong {
+  color: #93c5fd;
+  font-weight: 500;
+}
+.wx-reply-word {
+  color: var(--text-muted);
+}
+
+.wx-inline-comment-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.wx-inline-comment-box input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.wx-pub-thumbs-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.wx-pub-thumb {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+.wx-pub-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.wx-pub-thumb button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 10px;
+}
+
+.rel-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.rel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: #0d0d10;
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.rel-chip button {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
 .moment-head {
   display: flex;
   justify-content: space-between;
@@ -1900,23 +2165,6 @@ button {
 }
 .moment-author { font-size: 13px; font-weight: 600; }
 .moment-time { font-size: 11px; color: var(--text-muted); }
-.moment-text { font-size: 13px; line-height: 1.55; color: var(--text-primary); margin-bottom: 10px; }
-.moment-photo-stub {
-  height: 86px;
-  border-radius: 10px;
-  background: repeating-linear-gradient(45deg, #17171a 0 10px, #111113 10px 20px);
-  border: 1px solid var(--border-subtle);
-  margin-bottom: 10px;
-  display: flex;
-  align-items: flex-end;
-  padding: 8px 10px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-.moment-actions {
-  display: flex;
-  gap: 8px;
-}
 
 /* ==================== 银行 / 详情卡片 / 相册 / 日历 ==================== */
 .bank-card-hero {
