@@ -429,7 +429,40 @@
     }, 3200);
   }
 
-  /* -------------------- 3. 好感度推导 & 事件记录工具 -------------------- */
+  /* -------------------- 3. 好感度、事件与薪资推导工具 -------------------- */
+  function extractSalaryFromCard(card) {
+    const text = `${(card && card.scenario) || ""}\n${(card && card.description) || ""}\n${(card && card.traits) || ""}`;
+    let amount = 0;
+    let payday = 15;
+
+    const salMatch = text.match(/(?:月薪|工资|薪水|薪资|收入|生活费|零花钱)[^\d\n]{0,8}(\d{3,7})/);
+    if (salMatch) {
+      amount = Math.round(Number(salMatch[1]) * 100) / 100;
+    }
+    const dayMatch = text.match(/(?:发薪日|发工资|每月)\s*(\d{1,2})\s*(?:日|号)/);
+    if (dayMatch) {
+      const d = Number(dayMatch[1]);
+      if (d >= 1 && d <= 31) payday = d;
+    }
+    return {
+      amount: Number.isFinite(amount) && amount > 0 ? amount : 0,
+      payday,
+      currency: "CNY"
+    };
+  }
+
+  function createDefaultWallet(card) {
+    const salary = extractSalaryFromCard(card);
+    return {
+      currency: "CNY",
+      balance: salary.amount > 0 ? salary.amount : 0,
+      salary,
+      allowOverdraft: false,
+      cursorDate: realityBridge.now().isoDate,
+      transactions: []
+    };
+  }
+
   function inferInitialAffinity(contactFields, ownerCard) {
     const text = `${(contactFields && contactFields.description) || ""} ${(contactFields && contactFields.scenario) || ""} ${(contactFields && contactFields.personality) || ""}`;
     if (/(恋人|伴侣|挚友|青梅竹马|未婚|暗恋|亲密|死党|闺蜜|兄弟|最信任)/.test(text)) return 65;
@@ -502,6 +535,8 @@
       events: [],
       affinityLog: { lastDecayDate: "", daily: {}, history: [] },
       moments: { cursorDate: "", coverId: null, allowOwnerAuthor: false, posts: [] },
+      orders: [],
+      wallet: createDefaultWallet(null),
       notes: [
         {
           id: "shell-n1",
@@ -565,6 +600,17 @@
       if (typeof w.moments.cursorDate !== "string") w.moments.cursorDate = "";
       if (typeof w.moments.allowOwnerAuthor !== "boolean") w.moments.allowOwnerAuthor = false;
       if (!Array.isArray(w.moments.posts)) w.moments.posts = [];
+    }
+    if (!Array.isArray(w.orders)) w.orders = [];
+    if (!w.wallet || typeof w.wallet !== "object") {
+      w.wallet = createDefaultWallet(card);
+    } else {
+      if (!w.wallet.currency) w.wallet.currency = "CNY";
+      if (typeof w.wallet.balance !== "number" || Number.isNaN(w.wallet.balance)) w.wallet.balance = 0;
+      if (!w.wallet.salary || typeof w.wallet.salary !== "object") w.wallet.salary = extractSalaryFromCard(card);
+      if (typeof w.wallet.allowOverdraft !== "boolean") w.wallet.allowOverdraft = false;
+      if (typeof w.wallet.cursorDate !== "string") w.wallet.cursorDate = realityBridge.now().isoDate;
+      if (!Array.isArray(w.wallet.transactions)) w.wallet.transactions = [];
     }
     if (!Array.isArray(w.notes)) w.notes = fallback.notes;
     if (!w.photoAnnotations || typeof w.photoAnnotations !== "object") w.photoAnnotations = fallback.photoAnnotations;
@@ -1121,6 +1167,8 @@ ${paragraphListText}`;
       events: [],
       affinityLog: { lastDecayDate: "", daily: {}, history: [] },
       moments: { cursorDate: "", coverId: null, allowOwnerAuthor: false, posts: [] },
+      orders: [],
+      wallet: createDefaultWallet(card),
       notes,
       photoAnnotations,
       playlist,
@@ -1201,6 +1249,8 @@ ${paragraphListText}`;
       events: [],
       affinityLog: { lastDecayDate: "", daily: {}, history: [] },
       moments: { cursorDate: "", coverId: null, allowOwnerAuthor: false, posts: [] },
+      orders: [],
+      wallet: createDefaultWallet(card),
       notes,
       photoAnnotations: fallback.photoAnnotations,
       playlist,
@@ -2213,6 +2263,12 @@ ${paragraphListText}`;
     if (window.ElowenMoments && typeof window.ElowenMoments.render === "function") {
       window.ElowenMoments.render();
     }
+    if (window.ElowenShop && typeof window.ElowenShop.render === "function") {
+      window.ElowenShop.render();
+    }
+    if (window.ElowenWallet && typeof window.ElowenWallet.render === "function") {
+      window.ElowenWallet.render();
+    }
     renderNotes();
     renderMusic();
     renderStudy();
@@ -2258,6 +2314,8 @@ ${paragraphListText}`;
     if (appKey === "settings") renderSettings();
     if (appKey === "chat" && window.ElowenChat) window.ElowenChat.renderList();
     if (appKey === "moments" && window.ElowenMoments) window.ElowenMoments.open();
+    if (appKey === "shop" && window.ElowenShop) window.ElowenShop.open();
+    if (appKey === "bank" && window.ElowenWallet) window.ElowenWallet.open();
     if (appKey === "notes") renderNotes();
     if (appKey === "music") renderMusic();
     if (appKey === "gallery") renderGallery();
@@ -3164,7 +3222,7 @@ ${paragraphListText}`;
           <span class="char-swatch" style="background:#71717a;"></span>
           <span class="char-archive-meta">
             <strong>空壳模式（默认中性存档）</strong>
-            <span>不绑定人格 · 社交联系人与朋友圈为空</span>
+            <span>不绑定人格 · 社交/朋友圈/购物/钱包为空</span>
           </span>
           <button class="pill-btn ${!activeId ? "primary-mono" : ""}" data-switch-card-id="" type="button">${!activeId ? "当前" : "切入"}</button>
         </div>
@@ -3173,15 +3231,15 @@ ${paragraphListText}`;
             const entry = globalState.cards[cid];
             const isCurr = cid === activeId;
             const cColor = (entry.world && entry.world.theme && entry.world.theme.color) || "#e4e4e7";
-            const notesCount = (entry.world && entry.world.notes && entry.world.notes.length) || 0;
             const contactsCount = (entry.world && entry.world.contacts && entry.world.contacts.length) || 0;
             const postsCount = (entry.world && entry.world.moments && entry.world.moments.posts && entry.world.moments.posts.length) || 0;
+            const ordersCount = (entry.world && entry.world.orders && entry.world.orders.length) || 0;
             return `
               <div class="char-archive-item ${isCurr ? "is-current" : ""}">
                 <span class="char-swatch" style="background:${escapeAttr(cColor)};"></span>
                 <span class="char-archive-meta">
                   <strong>${escapeHtml(entry.card.name)}</strong>
-                  <span>联系人 ${contactsCount} · 朋友圈 ${postsCount} · 便签 ${notesCount}</span>
+                  <span>联系人 ${contactsCount} · 朋友圈 ${postsCount} · 订单 ${ordersCount}</span>
                 </span>
                 <div class="gen-btn-group">
                   <button class="pill-btn ${isCurr ? "primary-mono" : ""}" data-switch-card-id="${escapeAttr(cid)}" type="button">${isCurr ? "当前" : "切换"}</button>
@@ -3419,14 +3477,6 @@ ${paragraphListText}`;
   }
 
   /* -------------------- 24. 其余静态应用保留 -------------------- */
-  const shopOrders = [
-    { id: "ORD-20261024-01", item: "无漂白棉麻床单 · 炭灰四件套", store: "素白织造局", amount: "¥ 468.00", status: "已签收", time: "2026-10-24 16:20", address: "北城区静安巷 14 号 302 室", note: "附赠雪松木防潮块。" },
-    { id: "ORD-20261022-08", item: "Ilford HP5 Plus 400 黑白胶卷 × 3", store: "银盐胶片仓", amount: "¥ 195.00", status: "运输中", time: "2026-10-22 21:05", address: "北城区静安巷 14 号 302 室", note: "避光包装。" }
-  ];
-  const bankRecords = [
-    { id: "TX-9041", title: "收到转账 · 林墨", category: "好友往来", amount: "+ ¥ 200.00", time: "2026-10-24 23:05", balanceAfter: "¥ 14,820.50", channel: "Elowen 零钱通", remark: "热饮和面包" },
-    { id: "TX-9038", title: "素白织造局 · 订单消费", category: "居家织物", amount: "- ¥ 468.00", time: "2026-10-24 16:20", balanceAfter: "¥ 14,620.50", channel: "黑卡 · 0419", remark: "棉麻床单" }
-  ];
   const phoneRecentsData = [{ name: "林墨", number: "138-0419-0712", type: "呼入 · 02分18秒", time: "21:05" }];
   const smsData = [{ sender: "Elowen 系统", time: "今天 08:00", text: "设备媒体库运行正常，现实时间与网络状态已接入。" }];
   const mapPlacesData = [{ name: "旧书店 · 折页阁", dist: "420m · 步行 6 分钟", desc: "木门推开有轻微铃声。" }];
@@ -3437,30 +3487,6 @@ ${paragraphListText}`;
   ];
   const homeTasksData = [{ id: "t1", title: "给阳台薄荷更换干燥粗砂土", done: false }];
 
-  function renderShop() {
-    document.getElementById("shop-list").innerHTML = shopOrders
-      .map((o) => `<button class="list-card" data-order-id="${o.id}" type="button"><span class="card-main"><div class="card-title">${escapeHtml(o.item)}</div><div class="card-sub">${escapeHtml(o.store)} · ${escapeHtml(o.status)}</div></span><span class="card-meta">${escapeHtml(o.amount)}</span></button>`).join("");
-  }
-  document.getElementById("shop-list").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-order-id]");
-    if (!btn) return;
-    const o = shopOrders.find((item) => item.id === btn.getAttribute("data-order-id"));
-    if (!o) return;
-    document.getElementById("shop-detail-body").innerHTML = `<div class="detail-panel"><div class="detail-row"><span class="detail-key">订单号</span><span class="detail-val">${o.id}</span></div><div class="detail-row"><span class="detail-key">商品</span><span class="detail-val">${escapeHtml(o.item)}</span></div><div class="detail-row"><span class="detail-key">金额</span><span class="detail-val">${o.amount}</span></div></div>`;
-    showPage("page-shop-detail", true);
-  });
-  function renderBank() {
-    document.getElementById("bank-list").innerHTML = bankRecords
-      .map((tx) => `<button class="list-card" data-tx-id="${tx.id}" type="button"><span class="card-main"><div class="card-title">${escapeHtml(tx.title)}</div><div class="card-sub">${tx.category} · ${tx.time}</div></span><span class="card-meta">${tx.amount}</span></button>`).join("");
-  }
-  document.getElementById("bank-list").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-tx-id]");
-    if (!btn) return;
-    const tx = bankRecords.find((item) => item.id === btn.getAttribute("data-tx-id"));
-    if (!tx) return;
-    document.getElementById("bank-detail-body").innerHTML = `<div class="detail-panel"><div class="detail-row"><span class="detail-key">流水号</span><span class="detail-val">${tx.id}</span></div><div class="detail-row"><span class="detail-key">金额</span><span class="detail-val">${tx.amount}</span></div><div class="detail-row"><span class="detail-key">备注</span><span class="detail-val">${escapeHtml(tx.remark)}</span></div></div>`;
-    showPage("page-bank-detail", true);
-  });
   document.getElementById("phone-recents").innerHTML = phoneRecentsData
     .map((r) => `<button class="list-card" type="button"><span class="card-main"><div class="card-title">${r.name}</div><div class="card-sub">${r.number} · ${r.type}</div></span><span class="card-meta">${r.time}</span></button>`).join("");
   document.getElementById("sms-list").innerHTML = smsData
@@ -3517,6 +3543,8 @@ ${paragraphListText}`;
     loadLlmConfig,
     widgetRegistry,
     realityBridge,
+    extractSalaryFromCard,
+    createDefaultWallet,
     inferInitialAffinity,
     appendWorldEvent,
     showPage,
@@ -3542,8 +3570,6 @@ ${paragraphListText}`;
   setInterval(syncRealityClockAndNetwork, 1000);
   initRealityHardwareAndWeather();
 
-  renderShop();
-  renderBank();
   renderAlarms();
   renderHomeTasks();
   renderGames();
