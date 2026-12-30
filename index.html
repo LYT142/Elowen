@@ -237,35 +237,13 @@
             </div>
           </section>
 
-          <!-- ==================== 2. 朋友圈 / 社区 ==================== -->
+          <!-- ==================== 2. 朋友圈（微信朋友圈风格 · 按卡隔离） ==================== -->
           <section class="app-page" id="page-moments" style="display:none;">
             <header class="app-header">
               <h2>朋友圈</h2>
-              <div class="header-actions">
-                <button class="pill-btn" data-placeholder="forum" type="button">隐秘论坛</button>
-              </div>
+              <div class="header-actions" id="moments-header-actions"></div>
             </header>
-            <div class="app-scroll">
-              <div class="moments-cover">
-                <div class="cover-avatar">E</div>
-                <div class="cover-meta">
-                  <strong>Elowen</strong>
-                  <span>只对夜色可见的慢生长记录</span>
-                </div>
-              </div>
-              <div class="moments-feed" id="moments-list"></div>
-              <div class="ext-strip">
-                <button class="ext-chip" data-placeholder="virtual-circle" type="button">虚拟朋友圈扩展</button>
-                <button class="ext-chip" data-placeholder="alt-account" type="button">切换小号视角</button>
-              </div>
-            </div>
-          </section>
-
-          <section class="app-page" id="page-moments-detail" style="display:none;">
-            <header class="app-header">
-              <h2>动态详情</h2>
-            </header>
-            <div class="app-scroll" id="moments-detail-body"></div>
+            <div class="app-scroll" style="padding:0 0 28px;"></div>
           </section>
 
           <!-- ==================== 3. 购物订单 ==================== -->
@@ -626,7 +604,7 @@
 
         </main>
 
-        <!-- 社交聊天浮层挂载点（设置面板 / 添加联系人 / 消息长按菜单） -->
+        <!-- 社交聊天/朋友圈浮层挂载点 -->
         <div id="chat-overlay-root"></div>
 
         <!-- 全局悬浮 返回 / 主屏幕 按钮 -->
@@ -650,5 +628,6 @@
 
   <script src="js/main.js"></script>
   <script src="apps/chat.js"></script>
+  <script src="apps/moments.js"></script>
 </body>
 </html>
