@@ -235,7 +235,8 @@
           ].join("\n\n")
         }
       ],
-      chatImages: []
+      chatImages: [],
+      momentImages: []
     };
   }
 
@@ -252,7 +253,8 @@
         photos: Array.isArray(parsed.photos) ? parsed.photos : createDefaultMediaLibrary().photos,
         tracks: Array.isArray(parsed.tracks) ? parsed.tracks : createDefaultMediaLibrary().tracks,
         docs: Array.isArray(parsed.docs) ? parsed.docs : createDefaultMediaLibrary().docs,
-        chatImages: Array.isArray(parsed.chatImages) ? parsed.chatImages : []
+        chatImages: Array.isArray(parsed.chatImages) ? parsed.chatImages : [],
+        momentImages: Array.isArray(parsed.momentImages) ? parsed.momentImages : []
       };
     } catch (_) {
       return createDefaultMediaLibrary();
@@ -427,7 +429,37 @@
     }, 3200);
   }
 
-  /* -------------------- 3. 默认布局 & 中性空壳世界 -------------------- */
+  /* -------------------- 3. 好感度推导 & 事件记录工具 -------------------- */
+  function inferInitialAffinity(contactFields, ownerCard) {
+    const text = `${(contactFields && contactFields.description) || ""} ${(contactFields && contactFields.scenario) || ""} ${(contactFields && contactFields.personality) || ""}`;
+    if (/(恋人|伴侣|挚友|青梅竹马|未婚|暗恋|亲密|死党|闺蜜|兄弟|最信任)/.test(text)) return 65;
+    if (/(熟人|搭档|同事|同学|朋友|邻居|学长|学姐|师兄|师姐)/.test(text)) return 42;
+    if (/(敌对|仇人|讨厌|竞争|冷战|排斥|防备|陌生|厌恶)/.test(text)) return 15;
+    if (ownerCard && ownerCard.scenario && contactFields && contactFields.name && ownerCard.scenario.includes(contactFields.name)) {
+      return 45;
+    }
+    return 30;
+  }
+
+  function appendWorldEvent(cardId, summary, contactIds) {
+    if (!cardId || !globalState.cards[cardId]) return;
+    const world = globalState.cards[cardId].world;
+    if (!Array.isArray(world.events)) world.events = [];
+    const clean = truncateField(summary, 90);
+    if (!clean) return;
+    world.events.push({
+      id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      date: realityBridge.now().isoDate,
+      summary: clean,
+      contactIds: Array.isArray(contactIds) ? contactIds : []
+    });
+    if (world.events.length > 30) {
+      world.events = world.events.slice(-30);
+    }
+    persistCardArchive(cardId);
+  }
+
+  /* -------------------- 4. 默认布局 & 中性空壳世界 -------------------- */
   function createDefaultLayout(isShell = false) {
     if (isShell) {
       return [
@@ -463,11 +495,13 @@
         { id: "sch_s1", date: todayIso, time: "10:00", title: "核对本周日常事项", note: "买牛奶、整理桌面资料" },
         { id: "sch_s2", date: todayIso, time: "16:30", title: "提交阶段报告", note: "发送邮件确认附件" }
       ],
-      // 空壳模式下社交聊天联系人为空（不预先填充伪联系人）
       contacts: [],
       chatThreads: {},
       worldbooks: [],
       includeSelfAsContact: false,
+      events: [],
+      affinityLog: { lastDecayDate: "", daily: {}, history: [] },
+      moments: { cursorDate: "", coverId: null, allowOwnerAuthor: false, posts: [] },
       notes: [
         {
           id: "shell-n1",
@@ -504,7 +538,7 @@
     };
   }
 
-  /* -------------------- 4. 全局状态与分卡独立存储 -------------------- */
+  /* -------------------- 5. 全局状态与分卡独立存储 -------------------- */
   const globalState = {
     activeCardId: null,
     cards: {}
@@ -521,6 +555,17 @@
     if (!w.chatThreads || typeof w.chatThreads !== "object") w.chatThreads = {};
     if (!Array.isArray(w.worldbooks)) w.worldbooks = [];
     if (typeof w.includeSelfAsContact !== "boolean") w.includeSelfAsContact = false;
+    if (!Array.isArray(w.events)) w.events = [];
+    if (!w.affinityLog || typeof w.affinityLog !== "object") {
+      w.affinityLog = { lastDecayDate: "", daily: {}, history: [] };
+    }
+    if (!w.moments || typeof w.moments !== "object") {
+      w.moments = { cursorDate: "", coverId: null, allowOwnerAuthor: false, posts: [] };
+    } else {
+      if (typeof w.moments.cursorDate !== "string") w.moments.cursorDate = "";
+      if (typeof w.moments.allowOwnerAuthor !== "boolean") w.moments.allowOwnerAuthor = false;
+      if (!Array.isArray(w.moments.posts)) w.moments.posts = [];
+    }
     if (!Array.isArray(w.notes)) w.notes = fallback.notes;
     if (!w.photoAnnotations || typeof w.photoAnnotations !== "object") w.photoAnnotations = fallback.photoAnnotations;
     if (!Array.isArray(w.playlist)) w.playlist = fallback.playlist;
@@ -612,7 +657,7 @@
     persistCardArchive(globalState.activeCardId);
   }
 
-  /* -------------------- 5. PNG 解析器 & LLM 配置 -------------------- */
+  /* -------------------- 6. PNG 解析器 & LLM 配置 -------------------- */
   function loadLlmConfig() {
     try {
       const raw = localStorage.getItem(LLM_CONFIG_STORAGE_KEY);
@@ -791,7 +836,7 @@
     }
   }
 
-  /* -------------------- 6. 段落拆分 & 角色卡折叠式批注引擎 -------------------- */
+  /* -------------------- 7. 段落拆分 & 角色卡折叠式批注引擎 -------------------- */
   function splitDocIntoParagraphs(content) {
     return String(content || "")
       .split(/\r?\n+/)
@@ -929,7 +974,7 @@ ${paragraphListText}`;
     return sampled;
   }
 
-  /* -------------------- 7. 世界初始化包生成 -------------------- */
+  /* -------------------- 8. 世界初始化包生成 -------------------- */
   function extractPersonaVoice(card) {
     const c = normalizeCard(card);
     const firstTrait = c.traits ? c.traits.split(/[，,、\n\s]+/).filter(Boolean)[0] : "";
@@ -1065,7 +1110,6 @@ ${paragraphListText}`;
       ? `（按当前温湿度判断）${v.location ? `${v.location}周边` : ""}早晚偏凉，出门前确认衣物厚度。`
       : `起风了。${v.location ? `${v.location}` : "窗外"}适合拉高衣领慢慢走一段，别着凉。`;
 
-    // 社交聊天联系人不自动批量生成：新卡初始为空数组，等待用户从世界书勾选 / 手动添加 / 绑定卡
     return {
       theme: { color, wallpaper_desc, font, radius, notification_tone },
       layout: createDefaultLayout(false),
@@ -1074,6 +1118,9 @@ ${paragraphListText}`;
       chatThreads: {},
       worldbooks: [],
       includeSelfAsContact: false,
+      events: [],
+      affinityLog: { lastDecayDate: "", daily: {}, history: [] },
+      moments: { cursorDate: "", coverId: null, allowOwnerAuthor: false, posts: [] },
       notes,
       photoAnnotations,
       playlist,
@@ -1151,6 +1198,9 @@ ${paragraphListText}`;
       chatThreads: {},
       worldbooks: [],
       includeSelfAsContact: false,
+      events: [],
+      affinityLog: { lastDecayDate: "", daily: {}, history: [] },
+      moments: { cursorDate: "", coverId: null, allowOwnerAuthor: false, posts: [] },
       notes,
       photoAnnotations: fallback.photoAnnotations,
       playlist,
@@ -1192,7 +1242,7 @@ ${paragraphListText}`;
     return { world: generateFallbackWorldPack(card), usedRemote: false };
   }
 
-  /* -------------------- 8. CHAR 唯一切换入口 + cardChanged -------------------- */
+  /* -------------------- 9. CHAR 唯一切换入口 + cardChanged -------------------- */
   async function switchToCharacterCard(rawCard) {
     const card = normalizeCard(rawCard);
 
@@ -1247,7 +1297,7 @@ ${paragraphListText}`;
     return { cardId, reusedArchive: true, usedRemote: false };
   }
 
-  /* -------------------- 9. 运行时状态 -------------------- */
+  /* -------------------- 10. 运行时状态 -------------------- */
   const state = {
     pageStack: ["page-home"],
     desktopPage: 0,
@@ -1255,7 +1305,6 @@ ${paragraphListText}`;
     draggingWidgetIndex: null,
     realityBattery: null,
     realityWeather: null,
-    activeMomentId: null,
     musicPlaying: false,
     activeTrackIndex: 0,
     cameraFilterIndex: 0,
@@ -1276,7 +1325,7 @@ ${paragraphListText}`;
 
   loadGlobalState();
 
-  /* -------------------- 10. 阶段 B：widgetRegistry 小组件引擎 -------------------- */
+  /* -------------------- 11. 阶段 B：widgetRegistry 小组件引擎 -------------------- */
   const widgetRegistry = {
     clock: {
       id: "clock",
@@ -1551,6 +1600,12 @@ ${paragraphListText}`;
         title: titleVal,
         note: noteVal
       });
+      if (globalState.activeCardId) {
+        const mentionedIds = (world.contacts || [])
+          .filter((c) => titleVal.includes(c.name) || noteVal.includes(c.name))
+          .map((c) => c.id);
+        appendWorldEvent(globalState.activeCardId, `新增日程：${timeVal} ${titleVal}`, mentionedIds);
+      }
       saveActiveWorld();
       renderDesktopWidgets();
       renderCalendar();
@@ -1929,7 +1984,7 @@ ${paragraphListText}`;
     snapPageImmediate(state.desktopPage);
   }
 
-  /* -------------------- 11. 桌面主题 & 现实状态同步 -------------------- */
+  /* -------------------- 12. 桌面主题 & 现实状态同步 -------------------- */
   function renderDesktopWorldTheme() {
     const card = getActiveCard();
     const world = getActiveWorld();
@@ -2040,7 +2095,7 @@ ${paragraphListText}`;
     renderDesktopWidgets();
   });
 
-  /* -------------------- 12. .ics 与 vCard 导入导出 -------------------- */
+  /* -------------------- 13. .ics 导入导出 -------------------- */
   function parseIcsAndImport(icsText) {
     const world = getActiveWorld();
     if (!Array.isArray(world.schedule)) world.schedule = [];
@@ -2107,7 +2162,7 @@ ${paragraphListText}`;
     URL.revokeObjectURL(url);
   }
 
-  /* -------------------- 13. 导航与页面栈 -------------------- */
+  /* -------------------- 14. 导航与页面栈 -------------------- */
   const allPages = Array.from(document.querySelectorAll(".app-page"));
   const btnGlobalBack = document.getElementById("btn-global-back");
   const btnGlobalHome = document.getElementById("btn-global-home");
@@ -2147,13 +2202,16 @@ ${paragraphListText}`;
   btnGlobalBack.addEventListener("click", goBack);
   btnGlobalHome.addEventListener("click", goHome);
 
-  /* -------------------- 14. 全端统一重渲染 -------------------- */
+  /* -------------------- 15. 全端统一重渲染 -------------------- */
   function renderAllWorldDrivenApps() {
     renderDesktopWorldTheme();
     renderDesktopWidgets();
     renderWeatherWorld();
     if (window.ElowenChat && typeof window.ElowenChat.renderList === "function") {
       window.ElowenChat.renderList();
+    }
+    if (window.ElowenMoments && typeof window.ElowenMoments.render === "function") {
+      window.ElowenMoments.render();
     }
     renderNotes();
     renderMusic();
@@ -2176,7 +2234,7 @@ ${paragraphListText}`;
   window.addEventListener("online", syncRealityClockAndNetwork);
   window.addEventListener("offline", syncRealityClockAndNetwork);
 
-  /* -------------------- 15. 桌面 20 App 跳转 -------------------- */
+  /* -------------------- 16. 桌面 20 App 跳转 -------------------- */
   document.getElementById("desktop-grid").addEventListener("click", (e) => {
     const tile = e.target.closest(".app-tile");
     if (!tile) return;
@@ -2199,6 +2257,7 @@ ${paragraphListText}`;
 
     if (appKey === "settings") renderSettings();
     if (appKey === "chat" && window.ElowenChat) window.ElowenChat.renderList();
+    if (appKey === "moments" && window.ElowenMoments) window.ElowenMoments.open();
     if (appKey === "notes") renderNotes();
     if (appKey === "music") renderMusic();
     if (appKey === "gallery") renderGallery();
@@ -2220,7 +2279,7 @@ ${paragraphListText}`;
       "alt-account": { header: "通讯小号", badge: "ALT-ID", title: "只读小号 · 影子视窗", desc: "切换至匿名或备份小号身份，查看不同的朋友圈权限与未公开草稿。", meta: ["当前账号：Elowen_Main", "备用账号：Shadow_0419"] },
       "chat-profile": { header: "联系人档案", badge: "PROFILE", title: "关系档案与亲密刻度", desc: "展示联系人备注、共同记忆碎片、专属铃声以及隐藏事件。", meta: ["可见度：私密", "状态：随世界书与对话生长"] },
       "forum": { header: "隐秘论坛", badge: "FORUM", title: "城北夜间匿名版", desc: "黑白极简BBS风格社区，浏览都市怪谈、旧物交换与深夜电台点歌帖。", meta: ["在线人数：19", "版规：禁止喧哗"] },
-      "virtual-circle": { header: "虚拟朋友圈", badge: "FEED+", title: "时间线深度扩展", desc: "支持筛选分组可见动态、定时发送与夜间心情标签。", meta: ["当前状态：已实现基础点赞"] },
+      "virtual-circle": { header: "虚拟朋友圈", badge: "FEED+", title: "时间线深度扩展", desc: "支持筛选分组可见动态、定时发送与夜间心情标签。", meta: ["当前状态：已实现完整朋友圈互动"] },
       "takeout": { header: "深夜外卖", badge: "FOOD", title: "24小时热食与热饮外送", desc: "点选盐面包、黑芝麻糊或热乌龙茶，追踪配送骑手在雨夜地图上的移动。", meta: ["配送范围：静安巷方圆 3 公里", "状态：已预留"] },
       "wardrobe": { header: "黑白服饰间", badge: "OUTFIT", title: "衣橱搭配与材质记录", desc: "收录羊绒开衫、风衣、帆布鞋等黑白灰单品，随天气 App 自动建议穿搭。", meta: ["风格：极简 / 宽松 / 纯棉", "状态：已预留"] },
       "virtual-transfer": { header: "虚拟转账", badge: "BANK+", title: "银行卡与收支扩展", desc: "支持向任意角色转账、设置零花钱限额或生成月度极简账单图表。", meta: ["尾号：0419", "状态：已预留"] },
@@ -2254,7 +2313,7 @@ ${paragraphListText}`;
     showPage("page-placeholder", true);
   }
 
-  /* -------------------- 16. 统一生成驱动（便签/音乐/阅读） -------------------- */
+  /* -------------------- 17. 统一生成驱动（便签/音乐/阅读） -------------------- */
   function getCrossAppContextHint(targetApp) {
     const prev = state.lastGenApp;
     if (!prev || prev === targetApp) return "";
@@ -2351,7 +2410,7 @@ ${paragraphListText}`;
     };
   }
 
-  /* -------------------- 17. 备忘录 -------------------- */
+  /* -------------------- 18. 备忘录 -------------------- */
   function extractSummaryBulletsFromText(rawText) {
     return String(rawText || "")
       .split(/\n+|(?<=[。！？.!?])\s*/)
@@ -2537,7 +2596,7 @@ ${paragraphListText}`;
     });
   }
 
-  /* -------------------- 18. 音乐 App -------------------- */
+  /* -------------------- 19. 音乐 App -------------------- */
   function generateFallbackMusic(card, moodHint) {
     if (isShellMode(card)) {
       return `<phone_music track="White Noise Loop" artist="Ambient Archive" source="card_recommended">\n  <now_playing_note>干净的白噪音底噪。</now_playing_note>\n</phone_music>`;
@@ -2668,7 +2727,7 @@ ${paragraphListText}`;
     renderDesktopWidgets();
   });
 
-  /* -------------------- 19. 学习 / 阅读 App（基于角色卡人格的折叠式批注） -------------------- */
+  /* -------------------- 20. 学习 / 阅读 App（基于角色卡人格的折叠式批注） -------------------- */
   function getCurrentReaderDoc() {
     const world = getActiveWorld();
     const readerState = world.reader || {};
@@ -2918,7 +2977,7 @@ ${paragraphListText}`;
     });
   }
 
-  /* -------------------- 20. 相册 App -------------------- */
+  /* -------------------- 21. 相册 App -------------------- */
   function renderGallery() {
     const headerActions = document.getElementById("gallery-header-actions");
     if (headerActions) {
@@ -3010,7 +3069,7 @@ ${paragraphListText}`;
     showPage("page-gallery-detail", true);
   });
 
-  /* -------------------- 21. 日历与文件 App -------------------- */
+  /* -------------------- 22. 日历与文件 App -------------------- */
   function renderCalendar() {
     const headerActions = document.getElementById("calendar-header-actions");
     if (headerActions) {
@@ -3077,7 +3136,7 @@ ${paragraphListText}`;
       .join("");
   }
 
-  /* -------------------- 22. CHAR / 设置页（唯一世界切换入口） -------------------- */
+  /* -------------------- 23. CHAR / 设置页（唯一世界切换入口） -------------------- */
   let settingsFeedback = "";
   let draftCardOverride = null;
 
@@ -3105,7 +3164,7 @@ ${paragraphListText}`;
           <span class="char-swatch" style="background:#71717a;"></span>
           <span class="char-archive-meta">
             <strong>空壳模式（默认中性存档）</strong>
-            <span>不绑定人格 · 社交联系人为空</span>
+            <span>不绑定人格 · 社交联系人与朋友圈为空</span>
           </span>
           <button class="pill-btn ${!activeId ? "primary-mono" : ""}" data-switch-card-id="" type="button">${!activeId ? "当前" : "切入"}</button>
         </div>
@@ -3116,12 +3175,13 @@ ${paragraphListText}`;
             const cColor = (entry.world && entry.world.theme && entry.world.theme.color) || "#e4e4e7";
             const notesCount = (entry.world && entry.world.notes && entry.world.notes.length) || 0;
             const contactsCount = (entry.world && entry.world.contacts && entry.world.contacts.length) || 0;
+            const postsCount = (entry.world && entry.world.moments && entry.world.moments.posts && entry.world.moments.posts.length) || 0;
             return `
               <div class="char-archive-item ${isCurr ? "is-current" : ""}">
                 <span class="char-swatch" style="background:${escapeAttr(cColor)};"></span>
                 <span class="char-archive-meta">
                   <strong>${escapeHtml(entry.card.name)}</strong>
-                  <span>联系人 ${contactsCount} · 便签 ${notesCount} · 小组件 ${(entry.world.layout || []).length}</span>
+                  <span>联系人 ${contactsCount} · 朋友圈 ${postsCount} · 便签 ${notesCount}</span>
                 </span>
                 <div class="gen-btn-group">
                   <button class="pill-btn ${isCurr ? "primary-mono" : ""}" data-switch-card-id="${escapeAttr(cid)}" type="button">${isCurr ? "当前" : "切换"}</button>
@@ -3153,13 +3213,16 @@ ${paragraphListText}`;
 
       ${
         !shell
-          ? `<div class="section-title">当前世界社交聊天选项</div>
+          ? `<div class="section-title">当前世界社交与朋友圈开关</div>
              <div class="persona-panel">
-               <div class="persona-status-bar" style="border-bottom:none;padding-bottom:0;">
+               <div class="persona-status-bar">
                  <span style="font-size:12px;">把自己（${escapeHtml(getActiveCard().name)}）加为特殊联系人</span>
                  <button class="toggle-switch ${world.includeSelfAsContact ? "on" : ""}" id="settings-self-contact-toggle" type="button"></button>
                </div>
-               <div class="note-gen-hint">默认关闭。开启后，会在当前卡的通讯录中增加「${escapeHtml(getActiveCard().name)}」本人分身。</div>
+               <div class="persona-status-bar" style="border-bottom:none;padding-bottom:0;">
+                 <span style="font-size:12px;">朋友圈：允许以「${escapeHtml(getActiveCard().name)}」身份自动发动态</span>
+                 <button class="toggle-switch ${world.moments && world.moments.allowOwnerAuthor ? "on" : ""}" id="settings-owner-moments-toggle" type="button"></button>
+               </div>
              </div>`
           : ""
       }
@@ -3240,6 +3303,16 @@ ${paragraphListText}`;
       selfToggle.addEventListener("click", () => {
         window.ElowenChat.syncSelfContactForCard(globalState.activeCardId, !world.includeSelfAsContact);
         window.ElowenChat.renderList();
+        renderSettings();
+      });
+    }
+
+    const ownerMomToggle = document.getElementById("settings-owner-moments-toggle");
+    if (ownerMomToggle && !shell) {
+      ownerMomToggle.addEventListener("click", () => {
+        if (!world.moments) world.moments = { cursorDate: "", coverId: null, allowOwnerAuthor: false, posts: [] };
+        world.moments.allowOwnerAuthor = !world.moments.allowOwnerAuthor;
+        saveActiveWorld();
         renderSettings();
       });
     }
@@ -3345,15 +3418,7 @@ ${paragraphListText}`;
     });
   }
 
-  /* -------------------- 23. 其余静态应用保留 -------------------- */
-  const momentsData = [
-    {
-      id: "m1", author: "Elowen", time: "25分钟前",
-      text: "十月底的风开始变沉。把阳台上枯掉的薄荷剪掉一半，留下的根须或许还能熬过今年冬天。",
-      photoLabel: "MONO_ARCHIVE // 阳台陶盆与灰白晨雾", likes: 12, liked: false,
-      comments: [{ user: "林墨", text: "剪完之后记得少浇点水，这两天湿度够高。" }]
-    }
-  ];
+  /* -------------------- 24. 其余静态应用保留 -------------------- */
   const shopOrders = [
     { id: "ORD-20261024-01", item: "无漂白棉麻床单 · 炭灰四件套", store: "素白织造局", amount: "¥ 468.00", status: "已签收", time: "2026-10-24 16:20", address: "北城区静安巷 14 号 302 室", note: "附赠雪松木防潮块。" },
     { id: "ORD-20261022-08", item: "Ilford HP5 Plus 400 黑白胶卷 × 3", store: "银盐胶片仓", amount: "¥ 195.00", status: "运输中", time: "2026-10-22 21:05", address: "北城区静安巷 14 号 302 室", note: "避光包装。" }
@@ -3372,16 +3437,6 @@ ${paragraphListText}`;
   ];
   const homeTasksData = [{ id: "t1", title: "给阳台薄荷更换干燥粗砂土", done: false }];
 
-  function renderMoments() {
-    document.getElementById("moments-list").innerHTML = momentsData
-      .map((m) => `
-      <article class="moment-card">
-        <div class="moment-head"><span class="moment-author">${m.author}</span><span class="moment-time">${m.time}</span></div>
-        <p class="moment-text">${escapeHtml(m.text)}</p>
-        <div class="moment-photo-stub">${escapeHtml(m.photoLabel)}</div>
-        <div class="moment-actions"><button class="pill-btn ${m.liked ? "primary-mono" : ""}" data-like-id="${m.id}" type="button">${m.liked ? "已赞" : "赞"} · ${m.likes}</button></div>
-      </article>`).join("");
-  }
   function renderShop() {
     document.getElementById("shop-list").innerHTML = shopOrders
       .map((o) => `<button class="list-card" data-order-id="${o.id}" type="button"><span class="card-main"><div class="card-title">${escapeHtml(o.item)}</div><div class="card-sub">${escapeHtml(o.store)} · ${escapeHtml(o.status)}</div></span><span class="card-meta">${escapeHtml(o.amount)}</span></button>`).join("");
@@ -3446,7 +3501,7 @@ ${paragraphListText}`;
     document.getElementById("games-list").innerHTML = `<button class="list-card" data-placeholder="if-branch" type="button"><span class="card-main"><div class="card-title">五子棋 · 对弈棋盘</div><div class="card-sub">预留黑白棋局扩展入口</div></span><span class="card-meta">扩展</span></button>`;
   }
 
-  /* -------------------- 24. 工具函数与启动 -------------------- */
+  /* -------------------- 25. 工具函数与启动 -------------------- */
   function escapeHtml(str) {
     return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
@@ -3462,6 +3517,8 @@ ${paragraphListText}`;
     loadLlmConfig,
     widgetRegistry,
     realityBridge,
+    inferInitialAffinity,
+    appendWorldEvent,
     showPage,
     goBack,
     openApp,
@@ -3485,7 +3542,6 @@ ${paragraphListText}`;
   setInterval(syncRealityClockAndNetwork, 1000);
   initRealityHardwareAndWeather();
 
-  renderMoments();
   renderShop();
   renderBank();
   renderAlarms();
