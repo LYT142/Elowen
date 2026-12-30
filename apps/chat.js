@@ -82,6 +82,28 @@
   }
 
   /* -------------------- 世界书与联系人工具 -------------------- */
+  function inferDefaultActivity(fields) {
+    const text = `${(fields && fields.personality) || ""} ${(fields && fields.description) || ""} ${(fields && fields.scenario) || ""}`;
+    if (/(活泼|话痨|外向|爱分享|社交|网红|热情|粘人|元气)/.test(text)) return "high";
+    if (/(寡言|高冷|疏离|沉默|内向|神秘|深居简出|冷淡|失踪)/.test(text)) return "low";
+    return "medium";
+  }
+
+  function buildNewContactRecord(E, cardId, baseObj) {
+    const ownerCard = (E.globalState.cards[cardId] && E.globalState.cards[cardId].card) || {};
+    const fields = baseObj.cardFields || { name: baseObj.name };
+    return {
+      pinned: false,
+      muted: false,
+      unread: 0,
+      onlineStatus: "在线",
+      activity: inferDefaultActivity(fields),
+      affinity: E.inferInitialAffinity ? E.inferInitialAffinity(fields, ownerCard) : 30,
+      relations: [],
+      ...baseObj
+    };
+  }
+
   function ensureWorldChatStructures(cardId) {
     const E = getEngine();
     if (!E || !cardId || !E.globalState.cards[cardId]) return null;
@@ -158,17 +180,14 @@
     if (enabled) {
       const snap = buildCardFieldsSnapshot(entry.card);
       if (existingIdx === -1) {
-        world.contacts.push({
+        world.contacts.push(buildNewContactRecord(E, cardId, {
           id: `ct_self_${cardId}`,
           name: snap.name || "我",
           sourceType: "self",
           boundCardId: cardId,
-          pinned: false,
-          muted: false,
-          unread: 0,
           onlineStatus: "本人分身",
           cardFields: snap
-        });
+        }));
       } else {
         world.contacts[existingIdx].name = snap.name || "我";
         world.contacts[existingIdx].cardFields = snap;
@@ -594,6 +613,14 @@ ${historyText || "（暂无更早历史）"}
         ? triggered.map((t) => `[${t.comment}] ${t.content}`).join("\n")
         : "无";
 
+      if (triggered.length > 0 && E.appendWorldEvent) {
+        E.appendWorldEvent(
+          targetCardId,
+          `与${contact.name}聊天触发了设定「${triggered[0].comment}」`,
+          [targetContactId]
+        );
+      }
+
       const sysPrompt = buildContactSystemPrompt(contactFields, ownerName);
       const userPrompt = buildContactUserPrompt({
         ownerName,
@@ -656,6 +683,14 @@ ${historyText || "（暂无更早历史）"}
           status: "read"
         });
       });
+
+      if (E.appendWorldEvent && (recheckThread.messages.length % 6 === 0 || /(约|明天|见面|晚安|帮我|一起)/.test(playerMessage))) {
+        E.appendWorldEvent(
+          targetCardId,
+          `与${recheckContact.name}聊到“${E.truncateField(playerMessage, 22)}”`,
+          [targetContactId]
+        );
+      }
 
       const detailPage = document.getElementById("page-chat-detail");
       const isViewingThisThread =
@@ -1315,17 +1350,13 @@ ${historyText || "（暂无更早历史）"}
             if (!entry) return;
             if (world.contacts.some((c) => c.sourceType === "worldbook" && c.worldbookEntryId === eid)) return;
             const fields = extractCardFieldsFromWbEntry(entry);
-            world.contacts.push({
+            world.contacts.push(buildNewContactRecord(E, cardId, {
               id: `ct_wb_${E.fnv1aHash(eid + fields.name)}_${Date.now()}_${added}`,
               name: fields.name,
               sourceType: "worldbook",
               worldbookEntryId: eid,
-              pinned: false,
-              muted: false,
-              unread: 0,
-              onlineStatus: "在线",
               cardFields: fields
-            });
+            }));
             added += 1;
           });
           E.persistCardArchive(cardId);
@@ -1347,16 +1378,12 @@ ${historyText || "（暂无更早历史）"}
             scenario: document.getElementById("mc-scen").value.trim(),
             mes_example: document.getElementById("mc-ex").value.trim()
           };
-          world.contacts.push({
+          world.contacts.push(buildNewContactRecord(E, cardId, {
             id: `ct_man_${Date.now()}`,
             name,
             sourceType: "manual",
-            pinned: false,
-            muted: false,
-            unread: 0,
-            onlineStatus: "在线",
             cardFields: fields
-          });
+          }));
           E.persistCardArchive(cardId);
           closeOverlay();
           renderChatList();
@@ -1370,17 +1397,13 @@ ${historyText || "（暂无更早历史）"}
             if (!other) return;
             if (world.contacts.some((c) => c.sourceType === "boundCard" && c.boundCardId === otherId)) return;
             const fields = buildCardFieldsSnapshot(other.card);
-            world.contacts.push({
+            world.contacts.push(buildNewContactRecord(E, cardId, {
               id: `ct_bind_${otherId}`,
               name: fields.name,
               sourceType: "boundCard",
               boundCardId: otherId,
-              pinned: false,
-              muted: false,
-              unread: 0,
-              onlineStatus: "在线",
               cardFields: fields
-            });
+            }));
             E.persistCardArchive(cardId);
             closeOverlay();
             renderChatList();
@@ -1404,14 +1427,10 @@ ${historyText || "（暂无更早历史）"}
               const cand = extractedCandidates[i];
               if (!cand || !cand.name) return;
               if (world.contacts.some((c) => c.name === cand.name)) return;
-              world.contacts.push({
+              world.contacts.push(buildNewContactRecord(E, cardId, {
                 id: `ct_ext_${Date.now()}_${i}`,
                 name: cand.name,
                 sourceType: "manual",
-                pinned: false,
-                muted: false,
-                unread: 0,
-                onlineStatus: "在线",
                 cardFields: {
                   name: cand.name,
                   description: cand.description || "",
@@ -1419,7 +1438,7 @@ ${historyText || "（暂无更早历史）"}
                   scenario: cand.scenario || "",
                   mes_example: ""
                 }
-              });
+              }));
               count += 1;
             });
             E.persistCardArchive(cardId);
@@ -1762,7 +1781,7 @@ ${historyText || "（暂无更早历史）"}
       </div>
 
       <div class="kelivo-settings-group">
-        <div style="font-size:12px;font-weight:600;margin-bottom:4px;">联系人设定快照 (${E.escapeHtml(contact.sourceType)})</div>
+        <div style="font-size:12px;font-weight:600;margin-bottom:4px;">联系人设定快照 (${E.escapeHtml(contact.sourceType)}) · 好感 ${contact.affinity ?? 30}</div>
         <div class="note-gen-hint">性格：${E.escapeHtml(fields.personality || "未填写")}</div>
         <div class="note-gen-hint">场景：${E.escapeHtml(fields.scenario || "未填写")}</div>
         <div class="note-gen-hint">描述：${E.escapeHtml(E.truncateField(fields.description, 120) || "未填写")}</div>
